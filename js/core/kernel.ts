@@ -41,7 +41,7 @@ import { SoundHost, type SoundOption } from "./sound.ts";
 import { ShmDevice } from "./shm.ts";
 import { copySnapshotMemory, restoreSnapshotMemory, snapshotDeviceMismatch, snapshotDiskMismatch, type DeviceSnapshots, type KernelSnapshot } from "./snapshot.ts";
 import { VsockDevice } from "./vsock.ts";
-import { WasiHost, never } from "./wasi.ts";
+import { STACK_DROPPED, WasiHost, dropStack, never, stackDropped } from "./wasi.ts";
 
 const IRQ_CONSOLE = 1;
 const IRQ_NET = 2;
@@ -875,7 +875,7 @@ export class Kernel {
 			// The task started on a fresh stack on another CPU: its old one
 			// here never runs again (kernel process.c, kw_stack_drain()).
 			wasm_stack_drop(task: bigint): void {
-				k.resumers.delete(task);
+				dropStack(k.resumers, task);
 			},
 			wasm_snapshot_point: (result: number, blocker: bigint, freeMap: bigint, freeBits: bigint): number => k.snapshotPoint(result, blocker, freeMap, freeBits),
 
@@ -885,12 +885,12 @@ export class Kernel {
 				if (k.result) return never(); // exited or stopped: park for good
 				k.stats.switches++;
 				const parked = prevDead
-					? never()
+					? stackDropped()
 					: new Promise<bigint>((r) => k.resumers.set(prev, r));
 				if (isNew) {
 					// A parked task resumes on a fresh stack too (park.c): drop
 					// its old one, which never runs again.
-					k.resumers.delete(next);
+					dropStack(k.resumers, next);
 					queueMicrotask(() => {
 						k.retFromFork(prev, next).then(
 							() => k.fatal("task returned from ret_from_fork"),
@@ -940,6 +940,7 @@ export class Kernel {
 	}
 
 	onTrap(e: unknown): void {
+		if (e === STACK_DROPPED) return; // a dropped stack unwound (wasi.ts, stackDropped)
 		this.log(`[host] wasm trap: ${(e as Error)?.stack ?? e}`);
 		this.exit({ code: 254, reason: String(e), kind: "trap", error: e });
 	}
