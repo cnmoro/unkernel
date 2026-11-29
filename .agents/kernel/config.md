@@ -32,7 +32,7 @@
   to the main table without), VETH and DUMMY (built in, so a `dummy0` link
   exists at boot); together +64 KB raw, +24 KB gzip, 20 KiB RAM, no new
   imports (2026-11-17). tailscaled runs on `/dev/net/tun` with
-  `tailscale up --netfilter-mode=off` (no netfilter) over relayed (DERP)
+  `tailscale up --netfilter-mode=off` over relayed (DERP)
   connections (the host stack carries no UDP).
 - OVERLAY_FS without optional features (data-disk.md; +116 KiB, 43 KiB
   gzip), the devices (devices.md), 9p (devices.md).
@@ -44,6 +44,9 @@
   with `vm_map_ram`/`vmap`, which VMALLOC_FLAT cannot, so lz4 files read
   as ENOMEM and an lz4 image with big pclusters (`mkfs.erofs -C`) does
   not mount. microLZMA is off (+21 KB, +8 KB gzip).
+- IPv4 bridge, conntrack, NAT and nftables compatibility support Docker’s
+  published ports. The conntrack hash table starts with 1024 buckets.
+- ELF core dumps carry arm64 register notes from ptrace.
 - Built-in swap and zram with lzo-rle allow Debian to enable compressed swap at boot.
 - `FRAME_WARN=3072`: clang's wasm backend gives each variadic call its own
   16-byte stack slot (`snmp_seq_show` 2304 bytes, all others under 1024).
@@ -51,11 +54,7 @@
 
 ## What is off
 
-- No netfilter. BPF_SYSCALL, KEYS, IPV6, SECCOMP, modules and
-  kallsyms are off.
-- COREDUMP must stay off until the arch has `elf_core_copy_task_fpregs` and
-  arm64 core notes (the registers from kwemu): without them a fault with a
-  core limit is a wasm trap.
+- BPF_SYSCALL, KEYS, IPV6, SECCOMP, modules and kallsyms are off.
 - IKCONFIG/IKCONFIG_PROC: clang crashes on `kernel/configs.o`.
 
 Measured 2026-11-14, one per build (base `vmlinux32.wasm` 6.83 MB raw,

@@ -3,6 +3,8 @@
 // Build-time constants from vite.config.ts (define).
 
 /** The About dialog's build details; empty strings where unknown. */
+declare const __KW_WISP__: readonly string[];
+
 declare const __KW_BUILD__: {
 	/** Linux release from the base bundle's banner (7.3.4+). */
 	linux: string;

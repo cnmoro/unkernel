@@ -74,7 +74,7 @@ base id (`/kw/layer/usr/lib/kw-base`), `image` the image id from `NAME.id`.
   NUL-padded, little-endian, and in a 136-byte header u64 `background`
   (the end of the warm set; js/core/distro.ts). The SDK fetches
   `[0, prefetch)` ahead when it reads the image over HTTP, and
-  `[prefetch, background)` once the boot is done. The image is
+  `[prefetch, background)` on the first read in that range. The image is
   laid out so that a boot's reads are one piece at its front: all inodes
   and directories, then the data of the files a boot to the prompt and a
   first exec reads (found by booting an uncompressed image of the same

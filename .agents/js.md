@@ -1025,13 +1025,13 @@ parts that are easy to get wrong.
 - `HttpBase` `background` (default: the distro header's, unless
   `prefetch` is false; `false` turns it off; not in the `http` spec):
   `[prefetch, background)`, the image's warm set, fetched once the
-  prefetch has settled and no request has been made for a second, in
+  prefetch has settled and a guest read enters it, in
   sequential streamed pieces of `maxRequest` (4 MiB), one at a time; a
   read waits only for its own chunks of the piece in flight and fetches
   later ones itself, and a piece skips chunks that are already here or
   on their way. Not with Save-Data (`navigator.connection.saveData`).
-  The chunks stay in memory like any other (Debian: about 17 MiB more).
-  `stats`: its end, bytes and state (`waiting` until the boot is quiet).
+  The chunks stay in memory like any other.
+  `stats`: its end, bytes and state (`waiting` until the first read in the range).
 - The distro image (`js/core/distro.ts`; `createKernel({ distro })`, the
   CLI's `--distro`): an erofs or ext4 file system labelled kwroot that the
   base initramfs of the bundle (`unkernel.wasm`) mounts under the root

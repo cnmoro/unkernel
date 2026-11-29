@@ -23,8 +23,10 @@
 - **Disk growth and compaction.** A new folder disk starts at 4 GiB and can be created larger or grown later. Debian resizes ext4 at boot. Unkernel checkpoints accumulated write batches after a clean shutdown when compaction thresholds are met. **Compact now** is available after shutdown. Both the web UI’s **Power off** and `sudo shutdown -h now` take the clean shutdown path. Wait for **Powered off** before closing the tab.
 - **Crash recovery.** The folder store publishes completed write batches and commits a replacement checkpoint before pruning old files. Ext4 can replay its journal. A forced Chrome crash test recovered a previously synced file from the same folder in a fresh browser profile. Unflushed writes and interrupted application operations can still be lost or left incomplete. Use **Guest → Data disk → Export** for backups.
 - **More guest RAM and configurable zram.** **System → Memory** offers up to 4 GiB with smaller allocation fallbacks. **System → Compressed swap (zram)** defaults to half of usable guest RAM and supports fixed sizes or Off. An experimental Memory64 kernel booted Debian with 6 GiB in Chrome. The regular web build ships wasm32 and offers up to 4 GiB.
+- **Single-CPU suspend.** The worker can carry snapshots of 2 GiB or larger on cross-origin isolated pages. A saved snapshot requires the kernel and disk versions that created it.
 - **Live host folder sharing.** **Guest → Shared folders → Share folder…** mounts a selected host folder under `/mnt/shared-<name>` for the current session. Shares are read-only by default. **Allow guest changes** enables writes and deletions on the host. Atomic renames, Unix ownership and permission changes, and links are unavailable. Unmount shared folders before suspending a VM.
-- **Faster disk reads over HTTP.** The browser reads ahead for sequential image access. Rebuilt Debian images also fetch commonly used APT and dpkg files after boot, subject to the browser’s Save-Data setting.
+- **Faster disk reads over HTTP.** The browser reads ahead for sequential image access. Rebuilt Debian images also fetch commonly used APT and dpkg files after the first read in that part of the image, subject to the browser’s Save-Data setting.
+- **Debian developer tooling.** The kernel supports ptrace register and syscall tracing, software single-stepping, and ELF core dumps. New Docker setups default to an IPv4 bridge with port publishing. Existing Docker configurations are preserved.
 - **Fork packaging.** The CLI and SDK fetch packaged distro assets from this fork, and the GitHub release workflow can publish fork assets without publishing to the upstream npm package. The fork includes checks for Debian’s systemd console and folder storage.
 
 ## Deploy on a server
@@ -138,7 +140,7 @@ checks that its hashed Debian asset matches the image you boot-tested.
   distros="$PWD/vendor/build/distro"
   test -s "$bundle"
   test -s "$distros/debian.erofs"
-  NITRO_PRESET=node-server KW_LOCAL=1 \
+  NITRO_PRESET=node-server KW_LOCAL=1 KW_WISP=/wisp/ \
     KW_KERNEL="$bundle" KW_DISTROS="$distros" pnpm build:web
   test -s web/.output/server/index.mjs
   debian_hash=$(sha256sum "$distros/debian.erofs" | cut -c1-16)
@@ -315,10 +317,10 @@ disabled for these routes if you add it elsewhere.
 Open `https://vm.example.com/?wisp=wss%3A%2F%2Fvm.example.com%2Fwisp%2F` and
 sign in. For a saved browser preference, choose **System → Network →
 Wisp, custom servers**, enter `wss://vm.example.com/wisp/`, and use
-**Reboot to apply**. To make it the default for every new browser, set the
-relay URL in `DEFAULT_WISP_SERVERS` in [`js/core/net-wisp.ts`](js/core/net-wisp.ts)
-and rebuild the web app. The upstream default is restricted to approved
-origins.
+**Reboot to apply**. Configure the default at web build time with
+`KW_WISP=/wisp/` for the same host, or set `KW_WISP` to the full WebSocket
+URL for a separate relay. The upstream fallback is restricted to approved
+origins. Custom servers and the `?wisp=` parameter override this default.
 
 ```sh
 curl -sSI https://vm.example.com/
@@ -665,7 +667,7 @@ well behind native.
 - No IPv6, no UDP beyond DHCP and DNS, no inbound network connections
   ([`vm.connect()`, `vm.fetch()`](#talk-over-vsock) and `--forward` reach
   guest servers over vsock instead).
-- No ptrace register sets, so `strace` and `gdb` don't work. No seccomp.
+- The kernel configuration leaves seccomp disabled.
 - Code that runs only a few times (a large program's startup, such as
   `npm`'s) stays on the interpreter, and FP and AdvSIMD floating point
   run through it even inside compiled code. Without wasm SIMD in the host

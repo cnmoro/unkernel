@@ -35,6 +35,7 @@ import type { DisplayMode, DisplaySize } from "./display.ts";
 import type { SoundChunk, SoundSink } from "./sound.ts";
 import { sharedNow } from "./worker-devices.ts";
 import { SharedServer, applyEvdev } from "./worker-shared.ts";
+import { receivedSnapshot, snapshotTransfer } from "./snapshot.ts";
 import { type FromWorker, type ToWorker, type WorkerBootSpec, type WorkerExit, type WorkerPort } from "./worker-protocol.ts";
 
 export interface ServeKernelOptions {
@@ -242,7 +243,7 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
 				consoleRing: spec.console,
 				flushOutput: flush,
 				consoleSize: spec.consoleSize,
-				restore: spec.restore,
+				restore: spec.restore && receivedSnapshot(spec.restore),
 				// The owner sends the size its display function returns; the kernel asks at the first open.
 				display: typeof displaySize === "object" ? () => displaySize as DisplaySize : displaySize,
 				onDisplay: spec.display ? (mode) => {
@@ -348,7 +349,7 @@ export function serveKernel(port: WorkerPort, options: ServeKernelOptions = {}):
 				break;
 			}
 			const p = instance.snapshot({ stop: msg.stop }).then(
-				(snapshot) => post({ t: "snapshot-result", id, ok: true, snapshot }, [snapshot.memory.buffer as ArrayBuffer]),
+				(snapshot) => post({ t: "snapshot-result", id, ok: true, snapshot }, snapshotTransfer(snapshot.memory)),
 				(e) => post({ t: "snapshot-result", id, ok: false, error: (e as Error)?.message ?? String(e) }));
 			snapshots.add(p);
 			void p.finally(() => snapshots.delete(p));

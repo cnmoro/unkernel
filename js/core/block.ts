@@ -1052,8 +1052,8 @@ export interface HttpBaseOptions {
 	prefetch?: number | false;
 	/**
 	 * Then fetch [prefetch, background) in the background (the warm set:
-	 * what the first commands after the boot read): once the prefetch has
-	 * settled and no request has been made for a second (the boot is done),
+	 * what commands like APT read): once the prefetch has settled and a
+	 * guest read touches that range,
 	 * in sequential streamed pieces of `maxRequest` bytes, one at a time, so
 	 * a read waits at most for its own bytes of the piece in flight and
 	 * fetches chunks of a later piece itself. Not with the browser's Save-Data
@@ -1076,7 +1076,7 @@ export interface HttpBaseStats {
 	prefetch: number;
 	prefetchBytes: number;
 	prefetchState: "none" | "running" | "done" | "failed";
-	/** The background tier [prefetch, background) fetched after the boot settles: its end (0: none), the bytes it brought, and how it went. */
+	/** The background tier triggered by the first read in it: its end (0: none), bytes fetched, and state. */
 	background: number;
 	backgroundBytes: number;
 	backgroundState: "none" | "waiting" | "running" | "done" | "failed" | "skipped";
@@ -1095,6 +1095,8 @@ export class HttpBase implements DiskBase {
 	chunks: Map<number, Uint8Array> = new Map();
 	/** Chunk index -> fetch in flight (a prefetched chunk: until its bytes arrived). */
 	pending: Map<number, Promise<void>> = new Map();
+	/** The range and its trigger, until the first guest read within it. */
+	#warm: { from: number; to: number; start: () => void } | null = null;
 	stats: HttpBaseStats = {
 		requests: 0, bytes: 0, lazyRequests: 0, prefetch: 0, prefetchBytes: 0, prefetchState: "none",
 		background: 0, backgroundBytes: 0, backgroundState: "none", aheadRequests: 0, aheadBytes: 0,
@@ -1156,6 +1158,11 @@ export class HttpBase implements DiskBase {
 	read(off: number, len: number): MaybePromise<Uint8Array> {
 		const cs = this.chunkSize;
 		const c0 = Math.floor(off / cs), c1 = Math.floor((off + len - 1) / cs);
+		const warm = this.#warm;
+		if (warm && len > 0 && off < warm.to && off + len > warm.from) {
+			this.#warm = null;
+			warm.start();
+		}
 		const waits: Promise<void>[] = [];
 		let runStart = -1, miss = -1;
 		const flushRun = (end: number) => {
@@ -1360,8 +1367,8 @@ export class HttpBase implements DiskBase {
 
 	/**
 	 * The background tier (HttpBaseOptions.background): [from, to) once
-	 * `boot` (the prefetch) has settled and no request has been made for a
-	 * second, in pieces of maxChunks chunks, one after the other. A failed
+	 * `boot` (the prefetch) has settled and a read has touched that range,
+	 * in pieces of maxChunks chunks, one after the other. A failed
 	 * piece ends it (what is left is read lazily).
 	 */
 	async #background(from: number, to: number, validator: string, boot: Promise<void>): Promise<void> {
@@ -1371,12 +1378,8 @@ export class HttpBase implements DiskBase {
 			this.stats.backgroundState = "skipped";
 			return;
 		}
+		await new Promise<void>((start) => { this.#warm = { from, to, start }; });
 		await boot;
-		const nap = (ms: number) => new Promise<void>((r) => (setTimeout(r, ms) as unknown as { unref?: () => void }).unref?.());
-		for (let seen = this.stats.requests, quiet = 0; quiet < 1000;) {
-			await nap(250);
-			if (this.stats.requests !== seen || this.pending.size) { seen = this.stats.requests; quiet = 0; } else quiet += 250;
-		}
 		this.stats.backgroundState = "running";
 		const piece = this.maxChunks * this.chunkSize;
 		try {

@@ -88,7 +88,8 @@ export default defineConfig({
 			// build resolves them, and __KW_BUILD__ reads the base's banner.
 			name: "unkernel:kernel",
 			async config(_, { command }) {
-				return { define: { __KW_BUILD__: JSON.stringify(await buildInfo(command === "serve")) } };
+				const wisp = (process.env.KW_WISP ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+				return { define: { __KW_BUILD__: JSON.stringify(await buildInfo(command === "serve")), __KW_WISP__: JSON.stringify(wisp) } };
 			},
 			configureServer(server) {
 				// /distros/<name>.erofs with Range support and as they are (erofs

@@ -274,7 +274,8 @@ export interface WorkerOption {
 	/**
 	 * Worker mode with `restore`: hand the snapshot's memory buffer to the
 	 * worker instead of copying it (about 150 ms per 512 MiB), for a
-	 * snapshot that is used once; its `memory` is detached then. Default false.
+	 * snapshot that is used once. A shared buffer stays shared; a transferred
+	 * plain buffer is detached. Default false.
 	 */
 	transferRestore?: boolean;
 }

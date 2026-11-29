@@ -1882,6 +1882,23 @@ describe("api", { concurrency: CONCURRENCY }, () => {
 		assert.equal((await vm3.exited).code, 0);
 	});
 
+	test("worker mode: a 2 GiB snapshot restores without transferring a plain buffer", { skip: noSnapshots }, async (t) => {
+		const vm = await boot(t, { worker: true, vsock: false, memoryMiB: 2048, log: () => {} });
+		const a = screen(vm);
+		await a.waitFor(PROMPT);
+		vm.write("X=kept; echo snap-$X\n");
+		await a.waitFor(/snap-kept/);
+		const snap = await vm.snapshot({ stop: true });
+		assert.ok(snap.memory.buffer instanceof SharedArrayBuffer);
+		assert.equal(snap.memory.byteLength, 2048 * 1048576);
+		const saved = sdk.decodeSnapshot(sdk.encodeSnapshot(snap));
+		const resumed = await boot(t, { worker: true, vsock: false, restore: saved, transferRestore: true, log: () => {} });
+		const b = screen(resumed);
+		resumed.write("echo resumed-$X\n");
+		await b.waitFor(/resumed-kept/);
+		assert.equal(saved.memory.byteLength, snap.memory.byteLength);
+	});
+
 	test("worker mode: snapshot() with a data disk, resumed in a worker and saved again, then inline; refused once the disk changed", { skip: noSnapshots }, async (t) => {
 		const dir = mkdtempSync(path.join(tmpdir(), "unkernel-api-"));
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -1917,6 +1934,30 @@ describe("api", { concurrency: CONCURRENCY }, () => {
 			/snapshot: disk wda \(.*data\.img\) was written after the snapshot/);
 	});
 
+});
+
+// Replaces WebAssembly.Memory, which other boot tests use too.
+test("SMP: a failed shared allocation uses a smaller fallback", async (t) => {
+	const module = await sdk.loadKernelModule(kernelBytes, { smp: true });
+	if (!WebAssembly.Module.imports(module).some(({ name }) => name === "wasm_cpu_start")) return t.skip("bundle has no SMP kernel");
+	const { Memory } = WebAssembly;
+	const attempted: Array<[number, boolean]> = [];
+	WebAssembly.Memory = new Proxy(Memory, {
+		construct(target, args: [WebAssembly.MemoryDescriptor], newTarget) {
+			const mib = Number(args[0].initial) / 16;
+			if (mib >= 128) attempted.push([mib, !!args[0].shared]);
+			if (args[0].shared && mib === 512) throw new RangeError("could not allocate shared memory");
+			return Reflect.construct(target, args, newTarget) as WebAssembly.Memory;
+		},
+	});
+	try {
+		const vm = await boot(t, { kernel: module, cpus: 2, memoryMiB: 512, memoryFallbackMiB: [256], vsock: false, log: () => {} });
+		await screen(vm).waitFor(PROMPT);
+		assert.equal(vm.memoryMiB, 256);
+		assert.deepEqual(attempted, [[512, true], [256, true]]);
+	} finally {
+		WebAssembly.Memory = Memory;
+	}
 });
 
 // Not with the others: it changes globalThis.crossOriginIsolated, which every worker-mode boot reads.

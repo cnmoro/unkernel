@@ -31,7 +31,7 @@ import { moduleIsMemory64 } from "./kernel.ts";
 import { BootError, loadBytes, loadKernelModule, type BootFailStage, type KernelSource } from "./load.ts";
 import { ConsoleRing, ConsoleRingReader, newConsoleRing } from "./console-ring.ts";
 import { ConsoleOutput } from "./output.ts";
-import type { KernelSnapshot } from "./snapshot.ts";
+import { newSnapshotMemory, receivedSnapshot, restoreSnapshotMemory, SHARED_SNAPSHOT_BYTES, snapshotTransfer, type KernelSnapshot } from "./snapshot.ts";
 import type { FromWorker, ToWorker, WorkerBootSpec, WorkerEndpoint, WorkerExit, WorkerSource } from "./worker-protocol.ts";
 
 /** How long stop() waits for the worker to confirm (it first lets saves in flight commit, up to 10 s) before it ends the worker anyway. */
@@ -79,14 +79,19 @@ function toWorkerDisks(specs: DiskSpec[], platform: Platform): [DiskSpec[], Arra
  * A snapshot as it crosses to the worker: its memory in a buffer to
  * transfer. Copied (slice, then transferred: about 120-170 ms for 512 MiB,
  * where a structured clone took about 340 ms; Node 24, 2026-11-15), unless
- * `transfer`, which hands over the caller's buffer (it is detached then).
+ * `transfer`, which hands over the caller's buffer. Large shared buffers can
+ * cross threads directly and cannot be detached.
  */
 function toWorkerRestore(s: KernelSnapshot | undefined, transfer: boolean): [KernelSnapshot | undefined, ArrayBuffer[]] {
 	if (!s) return [undefined, []];
 	const m = s.memory;
-	const whole = m.buffer instanceof ArrayBuffer && m.byteOffset === 0 && m.byteLength === m.buffer.byteLength;
-	const memory = transfer && whole ? m : m.slice();
-	return [{ ...s, memory }, [memory.buffer as ArrayBuffer]];
+	if (transfer) {
+		if (!(m.buffer instanceof ArrayBuffer)) return [s, []];
+		if (m.byteOffset === 0 && m.byteLength === m.buffer.byteLength && m.byteLength < SHARED_SNAPSHOT_BYTES) return [s, [m.buffer]];
+	}
+	const memory = newSnapshotMemory(m.byteLength);
+	restoreSnapshotMemory(memory, m);
+	return [{ ...s, memory }, snapshotTransfer(memory)];
 }
 
 function hasScheme(s: string): boolean {
@@ -377,7 +382,7 @@ export class WorkerKernel implements KernelHandle {
 		case "snapshot-result": {
 			const w = this.#snapshots.get(m.id);
 			this.#snapshots.delete(m.id);
-			if (m.ok) w?.resolve(m.snapshot);
+			if (m.ok) w?.resolve(receivedSnapshot(m.snapshot));
 			else w?.reject(new Error(m.error));
 			break;
 		}

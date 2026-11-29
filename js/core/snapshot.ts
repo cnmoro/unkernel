@@ -112,6 +112,31 @@ export function snapshotDiskMismatch(saved: DiskSnapshotState[], disks: BlockDev
 
 const PAGE = 4096;
 
+/** Snapshot memories this large or larger are shared (newSnapshotMemory). */
+export const SHARED_SNAPSHOT_BYTES = 2 ** 31;
+
+/**
+ * A zeroed buffer for a snapshot memory of `bytes`. One of
+ * SHARED_SNAPSHOT_BYTES or more is on a SharedArrayBuffer where there is
+ * one (Node, a cross-origin isolated page): Chrome neither allocates a plain
+ * ArrayBuffer of 2 GiB nor posts one ("The ArrayBuffer/ArrayBufferView size
+ * exceeds the supported range"), but allocates a growable
+ * SharedArrayBuffer of up to 4 GiB (a fixed-size one of 2 GiB fails too) and
+ * posts it, shared rather than copied (Chrome 151, 2026-11-22). A shared
+ * memory crosses threads as it is: snapshot memories are not written after
+ * they are made.
+ */
+export function newSnapshotMemory(bytes: number): Uint8Array {
+	if (bytes >= SHARED_SNAPSHOT_BYTES && typeof SharedArrayBuffer === "function")
+		return new Uint8Array(new SharedArrayBuffer(bytes, { maxByteLength: bytes }), 0, bytes);
+	return new Uint8Array(bytes);
+}
+
+/** What to transfer when posting snapshot memory `m`: its buffer, or nothing for a shared one. */
+export function snapshotTransfer(m: Uint8Array): ArrayBuffer[] {
+	return m.buffer instanceof ArrayBuffer ? [m.buffer] : [];
+}
+
 /**
  * Copy the kernel's memory for a snapshot, leaving out the pages the kernel
  * reported free (`free`: one bit per 4 KiB page, least significant bit
@@ -120,8 +145,11 @@ const PAGE = 4096;
  * Returns the copy and the bytes left out.
  */
 export function copySnapshotMemory(mem: Uint8Array, free: Uint8Array | null, bits: number): { memory: Uint8Array; freeBytes: number } {
-	if (!free || !bits) return { memory: mem.slice(), freeBytes: 0 };
-	const out = new Uint8Array(mem.byteLength); // zero, and untouched pages cost nothing
+	const out = newSnapshotMemory(mem.byteLength);
+	if (!free || !bits) {
+		out.set(mem);
+		return { memory: out, freeBytes: 0 };
+	}
 	const pages = Math.min(bits, Math.floor(mem.byteLength / PAGE), free.length * 8);
 	let runStart = -1, skipped = 0;
 	const flush = (end: number) => {
@@ -153,6 +181,45 @@ function isZero(u8: Uint8Array, off: number): boolean {
 	const w = new Int32Array(u8.buffer, u8.byteOffset + off, CHUNK / 4);
 	for (let i = 0; i < w.length; i++) if (w[i] !== 0) return false;
 	return true;
+}
+
+/**
+ * A snapshot as it arrived from another thread. Node 24's structured clone
+ * gives a view of exactly 4 GiB a length of 0 (its buffer arrives whole,
+ * 2026-11-22): take the buffer's length then.
+ */
+export function receivedSnapshot(s: KernelSnapshot): KernelSnapshot {
+	const m = s.memory;
+	return m.byteLength === 0 && m.buffer.byteLength > 0 ? { ...s, memory: new Uint8Array(m.buffer) } : s;
+}
+
+/**
+ * Copy a snapshot's memory over a fresh instance's (the same size), leaving
+ * alone every 64 KiB chunk that is zero on both sides: an untouched page of
+ * either buffer stays uncommitted, so a restore costs the host the
+ * snapshot's used memory, not the machine's size. A chunk that is zero in
+ * the snapshot and not in `dst` (a data segment instantiation applied) is
+ * cleared.
+ */
+export function restoreSnapshotMemory(dst: Uint8Array, src: Uint8Array): void {
+	if (dst.byteLength !== src.byteLength || src.byteLength % CHUNK || src.byteOffset % 4 || dst.byteOffset % 4) {
+		dst.set(src);
+		return;
+	}
+	let runStart = -1;
+	const flush = (end: number) => {
+		if (runStart >= 0) dst.set(src.subarray(runStart, end), runStart);
+		runStart = -1;
+	};
+	for (let off = 0; off < src.byteLength; off += CHUNK) {
+		if (!isZero(src, off)) {
+			if (runStart < 0) runStart = off;
+			continue;
+		}
+		flush(off);
+		if (!isZero(dst, off)) dst.fill(0, off, off + CHUNK);
+	}
+	flush(src.byteLength);
 }
 
 /**
@@ -200,7 +267,7 @@ export function decodeSnapshot(bytes: Uint8Array): KernelSnapshot {
 	if (h.version !== 1) throw new Error(`unsupported snapshot version ${h.version}`);
 	const input = bytes.slice(p, p + h.inputBytes);
 	p += h.inputBytes;
-	const memory = new Uint8Array(h.memoryBytes);
+	const memory = newSnapshotMemory(h.memoryBytes);
 	for (let i = 0; i < h.chunks; i++) {
 		const c = dv.getUint32(p, true);
 		memory.set(bytes.subarray(p + 4, p + 4 + CHUNK), c * CHUNK);

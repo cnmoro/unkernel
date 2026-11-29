@@ -26,7 +26,8 @@
 //   its size and renames it, so a reader never sees a partial file. The
 //   whole file is in page memory once, as vm.exec()'s input.
 
-import { DEFAULT_WISP_SERVERS, fetchOver, wispBackend, type ByteDuplex, type GuestConnect, type KernelHandle, type NetBackend } from "./sdk.ts";
+import { DEFAULT_WISP_SERVERS } from "./net.ts";
+import { fetchOver, wispBackend, type ByteDuplex, type GuestConnect, type KernelHandle, type NetBackend } from "./sdk.ts";
 
 const CACHE_NAME = "kw-files-v1";
 const MAX_REDIRECTS = 5;

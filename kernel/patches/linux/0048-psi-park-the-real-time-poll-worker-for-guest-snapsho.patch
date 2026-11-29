@@ -1,0 +1,43 @@
+From cb6d95aa3be924bb672741bc0ac0a933dda1f379 Mon Sep 17 00:00:00 2001
+From: cnmoro <cnmoro@gmail.com>
+Date: Sun, 29 Nov 2026 19:31:09 -0300
+Subject: [PATCH] psi: park the real-time poll worker for guest snapshots
+
+---
+ kernel/sched/psi.c | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index 4e1524106..3e2d16144 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -139,6 +139,7 @@
+ #include <linux/sched/clock.h>
+ #include <linux/workqueue.h>
+ #include <linux/psi.h>
++#include <linux/kw_park.h>
+ #include "sched.h"
+ 
+ static int psi_bug __read_mostly;
+@@ -743,12 +744,15 @@ static int psi_rtpoll_worker(void *data)
+ 
+ 	while (true) {
+ 		wait_event_interruptible(group->rtpoll_wait,
+-				atomic_cmpxchg(&group->rtpoll_wakeup, 1, 0) ||
+-				kthread_should_stop());
++				kthread_should_stop() || kw_park_pending() ||
++				atomic_read(&group->rtpoll_wakeup));
+ 		if (kthread_should_stop())
+ 			break;
+ 
+-		psi_rtpoll_work(group);
++		/* Preserve pending polling work across a snapshot. */
++		kw_park_point(psi_rtpoll_worker, data);
++		if (atomic_xchg(&group->rtpoll_wakeup, 0))
++			psi_rtpoll_work(group);
+ 	}
+ 	return 0;
+ }
+-- 
+2.43.0
+

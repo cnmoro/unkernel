@@ -188,8 +188,8 @@ deploying the page needs no kernel toolchain.
     `cache: "no-cache"` (the one request that revalidates), then reads the
     prefetch the image's distro header names (Alpine: the whole image, one
     plain GET; Debian: one streamed Range request of its first 4 MiB), the
-    background tier it names once the boot is quiet (Debian: the warm set,
-    apt's files, from 4 to 27 MiB, in 4 MiB Range requests one at a time),
+    background tier it names after the first guest read in that range
+    (Debian: APT and dpkg files, in 4 MiB Range requests one at a time),
     and lazy and read-ahead ranges (256 KiB-aligned; read-ahead up to 4 MiB),
     all `cache: "force-cache"`, comparing each response's
     ETag with the opening one's and fetching a mismatch again with
@@ -322,9 +322,11 @@ elsewhere) and Ctrl-Shift-O; Copy diagnostics is y after the prefix
   cross-origin isolated, which worker mode's shared transport needs (the
   kernel's own memory is not shared). Anything cross-origin that the page
   loads must send CORP (WebSockets are exempt).
-- The guest network is Wisp only. A page served from an origin outside the
-  Wisp server's allow list needs its own Wisp server (js.md). A `ws://`
-  server is blocked as mixed content on an `https://` page.
+- The guest network uses Wisp. Set `KW_WISP=/wisp/` at web build time for a
+  relay on the page's origin, or supply full WebSocket URLs separated by
+  commas. The SDK's default server restricts which page origins it accepts.
+  A custom URL or `?wisp=` overrides the build default. Chrome lets an
+  HTTPS page reach Local Wisp on loopback after the user grants permission.
 - The distro (above): `?distro=<name>` (default `debian`, else the first
   image; an unknown name boots the default, with a warning line, a toast,
   the Environment tab's Distro row and the option's note; `none` attaches

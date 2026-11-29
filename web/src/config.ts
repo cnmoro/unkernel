@@ -164,7 +164,7 @@ export interface Config {
 	cmdlineGiven: boolean;
 	/** The guest network device (?net=0 or ?wisp=0 removes it). */
 	net: boolean;
-	/** ?wisp= servers, or null for the SDK's DEFAULT_WISP_SERVERS. */
+	/** ?wisp= servers, or null for the page's configured default. */
 	wisp: string[] | null;
 	/** kwemu's JIT tier (?jit=0 turns it off). */
 	jit: boolean;
