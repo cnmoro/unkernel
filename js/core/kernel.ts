@@ -41,7 +41,7 @@ import { SoundHost, type SoundOption } from "./sound.ts";
 import { ShmDevice } from "./shm.ts";
 import { copySnapshotMemory, restoreSnapshotMemory, snapshotDeviceMismatch, snapshotDiskMismatch, type DeviceSnapshots, type KernelSnapshot } from "./snapshot.ts";
 import { VsockDevice } from "./vsock.ts";
-import { STACK_DROPPED, WasiHost, dropStack, never, stackDropped } from "./wasi.ts";
+import { STACK_DROPPED, WasiHost, dropStack, stackDropped } from "./wasi.ts";
 
 const IRQ_CONSOLE = 1;
 const IRQ_NET = 2;
@@ -375,6 +375,10 @@ export class Kernel {
 			if (this.result) return; // first exit wins
 			this.consoleFlush(true);
 			this.result = res;
+			// Unwind every parked task's stack (nothing of the kernel runs): V8 keeps a
+			// suspended stack as a garbage-collection root, and with it this Kernel and its memory.
+			for (const task of [...this.resumers.keys()]) dropStack(this.resumers, task);
+			this.wake(); // an idle wait (poll_oneoff) unwinds too
 			try { this.onStage("exit", res); } catch {}
 			r(res);
 		}));
@@ -657,14 +661,14 @@ export class Kernel {
 
 	/**
 	 * Stop the kernel for good. The exit is recorded at once (exited
-	 * settles with it); the kernel itself parks at its next suspension
+	 * settles with it); the kernel itself ends at its next suspension
 	 * point (an idle wait, a periodic yield or a task switch, at most about
-	 * 20 ms of guest work away) and never runs again. There is no clean
+	 * 20 ms of guest work away), where its stack unwinds, and never runs
+	 * again. There is no clean
 	 * shutdown: the guest is not told, so unflushed disk writes are lost.
 	 */
 	stop(res: Partial<ExitResult> = {}): void {
 		this.exit({ code: res.code ?? 0, reason: res.reason ?? "stopped by the host", kind: res.kind ?? "stopped", error: res.error });
-		this.wake(); // an idle wait sees the exit and stays parked
 	}
 
 	/** Feed console input (bytes or string). */
@@ -842,7 +846,7 @@ export class Kernel {
 			consoleSize: this.consoleSize, input, disks: sealed.map((s) => s.state),
 			devices: this.saveDevices(),
 		};
-		// The kernel parks for good at its next suspension point, before any task runs.
+		// The kernel ends at its next suspension point, before any task runs.
 		if (w.stop) this.stop({ reason: "stopped after a snapshot" });
 		Promise.all(sealed.map((s) => s.done)).then(() => w.resolve(snap),
 			(e) => w.reject(new Error(`snapshot: saving a disk failed: ${(e as Error)?.message ?? e}`)));
@@ -882,7 +886,7 @@ export class Kernel {
 			// (JSPI) Park prev, run next. Resolves with the task that later
 			// switches back to prev.
 			wasm_switch_to: new WebAssembly.Suspending((prev: bigint, next: bigint, isNew: unknown, prevDead: unknown) => {
-				if (k.result) return never(); // exited or stopped: park for good
+				if (k.result) return stackDropped(); // exited or stopped: unwind, never run again
 				k.stats.switches++;
 				const parked = prevDead
 					? stackDropped()
