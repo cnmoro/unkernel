@@ -27,6 +27,8 @@
 - **Live host folder sharing.** **Guest → Shared folders → Share folder…** mounts a selected host folder under `/mnt/shared-<name>` for the current session. Shares are read-only by default. **Allow guest changes** enables writes and deletions on the host. Atomic renames, Unix ownership and permission changes, and links are unavailable. Unmount shared folders before suspending a VM.
 - **Faster disk reads over HTTP.** The browser reads ahead for sequential image access. Rebuilt Debian images also fetch commonly used APT and dpkg files after the first read in that part of the image, subject to the browser’s Save-Data setting.
 - **Debian developer tooling.** The kernel supports ptrace register and syscall tracing, software single-stepping, and ELF core dumps. New Docker setups default to an IPv4 bridge with port publishing. Existing Docker configurations are preserved.
+- **Storage and memory reliability.** Discards remain effective during overlapping saves, disk image I/O completes short transfers, and sparse exports reject sizes the format cannot represent. Stopped VMs release suspended execution stacks so their RAM can be reclaimed. FUSE directory listings use page-sized replies to avoid allocation failures.
+- **Offline CLI cache.** Downloaded release images can be reused without a network request. Unchanged verified images avoid repeated full hashing, and an unwritable default cache falls back to a temporary directory.
 - **Fork packaging.** The CLI and SDK fetch packaged distro assets from this fork, and the GitHub release workflow can publish fork assets without publishing to the upstream npm package. The fork includes checks for Debian’s systemd console and folder storage.
 
 ## Deploy on a server
@@ -80,6 +82,14 @@ git rev-parse HEAD
 pnpm install --frozen-lockfile --prod=false
 ./setup.sh --check
 ```
+
+For upgrades, use a fresh checkout for the build. An existing
+`vendor/src/linux-wasm-kernel` branch is deliberately not repatched after
+`git pull`, so reusing it can silently omit new kernel fixes apart from a
+build warning. Keep the old deployment available for rollback, build the
+new kernel bundle and web output, and boot-test them before switching.
+Persistent disk folders remain usable, but RAM snapshots require the exact
+kernel build that created them. Shut down saved VMs before upgrading.
 
 #### Build the kernel bundle first
 

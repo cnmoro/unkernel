@@ -79,8 +79,8 @@ parts that are easy to get wrong.
   service; there is no other guest agent (kw9p is a one-shot program that
   kwtty runs, and kwcmd, the process of a host command, `commands.ts`,
   connects to the host by itself). A one-shot program can be the init (`rdinit=`).
-- `stop()` parks the kernel at its next suspension point (kernel.md,
-  Tasks). The guest gets no shutdown, so prefer typing `poweroff`.
+- `stop()` unwinds the kernel stacks at its next suspension point so its
+  memory can be collected (kernel.md, Tasks). The guest gets no shutdown, so prefer typing `poweroff`.
 - `sync()` (`Kernel.requestSync()`) raises IRQ 4 and resolves true once
   every persistent disk has completed a flush issued after the call, or
   false after the timeout (3 s by default). It then clears the bit itself,
