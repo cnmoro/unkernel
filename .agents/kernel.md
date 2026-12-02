@@ -88,6 +88,10 @@ git -C vendor/src/linux-wasm-kernel format-patch -N -o "$PWD/kernel/patches/linu
 | IRQ numbers, IPI bits | `arch/wasm/include/asm/irq.h` |
 | devices | `drivers/tty/hvc/hvc_wasm.c`, `drivers/block/kwblk.c`, `drivers/net/kwnet.c`, `drivers/video/fbdev/kwfb.c`, `drivers/input/kwinput.c`, `sound/drivers/kwsnd.c`, `net/vmw_vsock/kwvsock.c`, `drivers/misc/kwshm.c` |
 
+FUSE directory replies are limited to one page with `VMALLOC_FLAT`, which
+cannot map scattered pages. The FUSE regression in `kwtest` exercises both
+READDIR and READDIRPLUS over several pages of entries.
+
 ## The kwemu contract (`include/kw_emu.h`)
 
 `include/kw_emu.h` is the source of truth; the kernel's copy is
