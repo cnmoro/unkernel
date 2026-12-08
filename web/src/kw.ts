@@ -85,6 +85,8 @@ export interface KWGlobal {
 	dataFolder?: FileSystemDirectoryHandle;
 	folderSize?: number;
 	startDesktop?: boolean;
+	startAndroid?: boolean;
+	androidMemory?: number;
 	poweroff?: () => Promise<void>;
 	compactData?: () => Promise<void>;
 	dataDisk?: CowDisk | null;

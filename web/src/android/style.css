@@ -1,0 +1,19 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (C) 2026 unkernel contributors */
+#android-shell { height: 100dvh; overflow: auto; background: #111; color: #ddd; font: 14px system-ui, sans-serif; }
+#android-shell header { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 12px 20px; border-bottom: 1px solid #333; }
+#android-shell header span { flex: 1; color: #aaa; }
+#android-shell button { padding: 7px 12px; border: 1px solid #555; border-radius: 4px; background: #222; cursor: pointer; }
+#android-shell button:disabled { opacity: .45; cursor: default; }
+#android-shell input:not([type=checkbox]) { background: #222; border: 1px solid #555; padding: 7px; width: 100%; }
+#android-status { padding: 12px 20px; min-height: 44px; color: #bde3bd; }
+#android-shell .android-body { display: flex; gap: 24px; padding: 0 20px 20px; justify-content: center; }
+#android-screen { min-width: 0; text-align: center; }
+#android-canvas { max-height: calc(100dvh - 175px); max-width: 100%; height: auto; width: auto; aspect-ratio: 9/16; background: #000; touch-action: none; display: block; margin: auto; }
+#android-screen nav { display: flex; gap: 8px; justify-content: center; padding: 8px; }
+#android-shell aside { width: 320px; flex-shrink: 0; display: flex; flex-direction: column; gap: 12px; }
+#android-shell a { text-decoration: underline; text-underline-offset: 2px; }
+#android-shell p { font-size: 12px; color: #aaa; }
+#android-shell pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 11px monospace; max-height: 240px; overflow: auto; }
+#android-shell details { border-top: 1px solid #333; padding: 10px 0; }
+@media(max-width: 700px) { #android-shell .android-body { flex-direction: column; } #android-shell aside { width: 100%; } }

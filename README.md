@@ -16,6 +16,8 @@
 
 ## What this fork adds
 
+- **Android alongside Debian.** Builds with Android assets offer Android at startup, using the Wasmdroid runtime and LineageOS. Android has separate portable folder storage, disk growth and automatic compaction, APK installation, host folder sharing, and Wisp networking. It cold-boots against the current browser’s WebGL2 capabilities instead of requiring compatibility with someone else’s GPU snapshot. See [Android builds and deployment](android/README.md).
+
 - **Debian 13 is the default** in the web UI and CLI. It boots with systemd as PID 1. The image includes a minimal Xfce desktop, TigerVNC, Git, GCC, Make, pkg-config, Python and ripgrep.
 - **Tailscale runs as a systemd service** after the official installer and `sudo tailscale up`. The image supplies a userspace-networking override and a SOCKS5 listener on guest `127.0.0.1:1055`. Peer traffic uses DERP relays because the browser guest’s network carries outbound TCP.
 - **Terminal and desktop from one page.** Choose Terminal or Desktop at boot, then switch views without restarting Debian. The embedded noVNC client talks to TigerVNC over vsock and requests a new guest resolution when the viewport changes. Desktop shortcuts go to Xfce, and the desktop uses the full content area.

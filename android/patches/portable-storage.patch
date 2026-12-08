@@ -1,0 +1,39 @@
+--- a/js/core/devices.ts
++++ b/js/core/devices.ts
+@@ -87,6 +87,10 @@
+ 
+ /** The persistent data disk (browsers: IndexedDB or OPFS; see js/web/disk.ts openDataDisk()). */
+ export interface DataDiskSpec extends SpecCommon {
++	/** Fork portable storage. Kept separate from Debian by the caller. */
++	folder?: FileSystemDirectoryHandle;
++	folderSize?: number;
++	requirePersistence?: boolean;
+ 	kind: "data";
+ 	/** A kwsparse image (gzipped or not), or "bundled": the kernel module's unkernel.datadisk section. */
+ 	template: Uint8Array | "bundled";
+--- a/js/web/devices.ts
++++ b/js/web/devices.ts
+@@ -18,6 +18,7 @@
+ import { BaseDisk, CowDisk, HttpBase } from "../core/block.ts";
+ import { bundledBoot } from "../core/kernel.ts";
+ import { coreDevices, extendDevices, type DataDiskSpec, type DeviceContext, type DeviceRegistry, type HttpDiskSpec } from "../core/devices.ts";
++import { openFolderDisk } from "./folder-disk.ts";
+ import { IdbStore, openDataDisk } from "./disk.ts";
+ import { opfsFrontReader } from "./opfs.ts";
+ 
+@@ -45,6 +46,7 @@
+ 		async data(spec: DataDiskSpec, ctx: DeviceContext) {
+ 			const template = spec.template === "bundled" ? bundledBoot(ctx.module).datadisk : spec.template;
+ 			if (!template) throw new Error("no template (the kernel has no unkernel.datadisk section)");
++			if (spec.folder) return openFolderDisk(spec.folder, template, (e) => ctx.onDiskError(ctx.index, e), spec.folderSize);
+ 			const common = { template, name: spec.name, version: spec.version, size: spec.size, log: ctx.log };
+ 			const opfs = spec.backend === "opfs";
+ 			if (spec.mode === "snapshot") {
+@@ -54,6 +56,7 @@
+ 			try {
+ 				return await openDataDisk({ ...common, backend: opfs ? "opfs" : "idb", onError: (e) => ctx.onDiskError(ctx.index, e) });
+ 			} catch (e) {
++				if (spec.requirePersistence) throw e;
+ 				const err = e as Error;
+ 				ctx.log(`[host] data disk: not attached persistently: ${err.name}: ${err.message}`);
+ 				// Memory only, from the template (never a copy of an OPFS disk: that is the other holder's).

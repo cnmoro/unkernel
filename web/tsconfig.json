@@ -16,7 +16,17 @@
     "allowImportingTsExtensions": true,
     "isolatedModules": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@android-runtime/*": ["../vendor/android-src/*"]
+    }
   },
-  "include": ["src", "server", "scripts", "test/*.ts", "vite.config.ts", "../js/jspi.d.ts"]
+  "include": [
+    "src",
+    "server",
+    "scripts",
+    "test/*.ts",
+    "vite.config.ts",
+    "../js/jspi.d.ts"
+  ]
 }

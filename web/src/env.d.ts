@@ -25,3 +25,7 @@ declare module "virtual:unkernel-kernel" {
 	export const kernelSmpUrl: URL | null;
 	export const distros: { name: string; url: string; size: number; imageId?: string }[];
 }
+
+declare module "virtual:unkernel-android" {
+ export const androidAssets: { kernel: string; image: string; gl: string; imageSha256: string; id: string } | null;
+}

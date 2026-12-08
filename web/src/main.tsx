@@ -42,7 +42,8 @@ const ui = createUi(cfg);
 KW.ui = ui;
 // Rendered at once (it replaces index.html's fallback markup), so boot.ts
 // finds the terminal's element.
-flushSync(() => createRoot(document.getElementById("root")!).render(<App />));
+const appRoot = createRoot(document.getElementById("root")!);
+flushSync(() => appRoot.render(<App />));
 
 async function preflight(): Promise<boolean> {
 	ui.stage("preflight", "active");
@@ -101,6 +102,12 @@ if (ui.state() !== "error") {
 	preflight().then(async (ok) => {
 		if (!ok) return;
 		await chooseBootStorage();
+		if (KW.startAndroid) {
+			const { startAndroid } = await import("./android/main.ts");
+			appRoot.unmount();
+			await startAndroid();
+			return;
+		}
 		ui.splash("Loading", "Boot script…");
 		const timer = setTimeout(() => {
 			if (!KW.started) ui.fail("watchdog", "The boot module did not start within 20 s", "No error was reported; module scripts may be blocked or very slow to load.");
@@ -115,5 +122,5 @@ if (ui.state() !== "error") {
 		}
 		clearTimeout(timer);
 		mod.start();
-	}, (e: Error) => ui.fail("preflight", `Feature check crashed: ${e.message}`, e.stack));
+	}).catch((e: Error) => ui.fail("preflight", `Startup failed: ${e.message}`, e.stack));
 }

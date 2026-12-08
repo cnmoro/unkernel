@@ -59,11 +59,14 @@
     "test:distro": "node --test test/distro.test.ts",
     "test:distro-fetch": "node --test test/distro-fetch.test.ts",
     "unkernel": "node js/cli.ts",
-    "dev": "pnpm -C web dev",
-    "build:web": "pnpm -C web build",
+    "dev": "bash android/prepare.sh && pnpm -C web dev",
+    "build:web": "bash android/prepare.sh && pnpm -C web build",
     "start:web": "pnpm -C web start",
-    "typecheck:web": "pnpm -C web typecheck",
-    "test:web": "node web/test/headless.mjs"
+    "typecheck:web": "bash android/prepare.sh && pnpm -C web typecheck",
+    "test:web": "node web/test/headless.mjs",
+    "prepare:android": "bash android/prepare.sh",
+    "build:android": "bash android/build.sh",
+    "test:android": "bash android/prepare.sh && node --test vendor/android-src/test/folder-disk.test.ts"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

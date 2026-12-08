@@ -27,7 +27,7 @@
 // Runtime settings (environment variables of the built Node server):
 //   PORT, HOST (NITRO_PORT, NITRO_HOST)  where it listens (default: port 3000, all interfaces)
 import { execFileSync } from "node:child_process";
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync, realpathSync } from "node:fs";
 import { copyFile, mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
@@ -36,7 +36,11 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { nitro } from "nitro/vite";
 import { baseSplit, pageSource, rescanImages, servedName, splitBase, type PageImage } from "./scripts/kernel.ts";
+import { androidPlugin } from "./scripts/android.ts";
 import { IMMUTABLE, distroReply } from "./server/range.ts";
+
+const androidSource = path.resolve(import.meta.dirname, "../vendor/android-src");
+const androidRoot = existsSync(androidSource) ? realpathSync(androidSource) : androidSource;
 
 const git = (...args: string[]) => {
 	try { return execFileSync("git", args, { cwd: import.meta.dirname, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); }
@@ -66,8 +70,10 @@ let output: { dir: string; publicDir: string; preset: string } | undefined;
 let devImages: Promise<PageImage[]> | undefined;
 
 export default defineConfig({
+	resolve: { alias: { "@android-runtime": androidRoot } },
 	// Every interface, so a phone on the LAN can open http://<this-machine>:8080/.
 	server: {
+		fs: { allow: [path.resolve(import.meta.dirname, ".."), androidRoot] },
 		host: true,
 		port: 8080,
 		// The dev server's own responses (modules, /@fs/) do not go through
@@ -83,6 +89,7 @@ export default defineConfig({
 	// The SDK's worker mode (?worker=1): js/web/worker.ts starts a module worker.
 	worker: { format: "es" },
 	plugins: [
+		androidPlugin(() => output),
 		{
 			// The kernel and the images first: picked (and fetched) before the
 			// build resolves them, and __KW_BUILD__ reads the base's banner.
@@ -199,6 +206,7 @@ export default defineConfig({
 				// The images on the Node server (the dev server answers them in
 				// serveDistros() before Nitro sees them; Vercel's CDN serves them).
 				{ route: "/distros/**", handler: "./server/distros.ts" },
+				{ route: "/android-assets/**", handler: "./server/android.ts" },
 			],
 			hooks: {
 				compiled(n) { output = { dir: n.options.output.dir, publicDir: n.options.output.publicDir, preset: n.options.preset }; },

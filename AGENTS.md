@@ -14,6 +14,13 @@ kernel/README.md maps the kernel directory and its build steps, and
 guest/README.md the guest side (base initramfs, distro images, guest
 programs).
 
+The optional Android browser environment uses the pinned `android/runtime`
+submodule and a separate kernel ABI. `android/prepare.sh` materializes it under
+`vendor/android-src` with `android/patches` and the shared storage adapters.
+Edit the tracked patch/adapter inputs, not generated files or the submodule.
+`android/README.md` describes its build and deployment. Keep Debian and Android
+kernels, runtimes, and saved disks separate.
+
 `.agents/` has one file per area. Read the one for the area you change:
 
 | File | Covers |

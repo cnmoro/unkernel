@@ -1,0 +1,3 @@
+[submodule "android/runtime"]
+	path = android/runtime
+	url = https://github.com/Aditya1404Sal/unkernel.git

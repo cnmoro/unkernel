@@ -1,0 +1,41 @@
+--- a/js/core/instance.ts
++++ b/js/core/instance.ts
+@@ -736,6 +736,7 @@
+ 	skippedDisks: SkippedDisk[] = [];
+ 	/** Disks built from specs: the instance closes them at exit. */
+ 	#owned: BlockDevice[] = [];
++	#diskClose = Promise.resolve();
+ 	/** Settles when the kernel exits: halt (power off 0, halt 1, restart 2), panic 253, trap 254, fatal 255, or stop(). */
+ 	readonly exited: Promise<ExitResult>;
+ 	#out: ConsoleOutput;
+@@ -779,7 +780,7 @@
+ 			this.#closeNet();
+ 			void this.#tailscale?.close();
+ 			this.#out.close();
+-			void this.#closeDisks();
++			this.#diskClose = this.#closeDisks();
+ 			return res;
+ 		});
+ 	}
+@@ -981,6 +982,9 @@
+ 	async settled(): Promise<void> {
+ 		await Promise.all(this.kernel.block.disks.map((d) => d.saving?.catch(() => {})));
+ 	}
++
++	/** The worker must release persistent store locks before reporting exit. */
++	disksClosed(): Promise<void> { return this.#diskClose; }
+ 
+ 	async #closeDisks(): Promise<void> {
+ 		await this.settled();
+--- a/js/core/worker-serve.ts
++++ b/js/core/worker-serve.ts
+@@ -612,6 +612,9 @@
+ 			for (const id of [...snapshots.keys()])
+ 				answer({ t: "snapshot-result", id, ok: false, error: "snapshot: the kernel ended before its disks became durable" });
+ 			await Promise.race([vm.settled(), awakeDelay(EXIT_SAVE_WAIT_MS)]);
++			// A portable store owns an exclusive writable stream. Do not terminate its
++			// worker or announce safe shutdown until saves finish and that lock closes.
++			await vm.disksClosed();
+ 			for (const id of pendingSyncs) post({ t: "synced", id, ok: false });
+ 			pendingSyncs.clear();
+ 			refusals.close();
