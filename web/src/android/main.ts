@@ -49,7 +49,8 @@ export async function startAndroid(): Promise<void> {
 	const off = el<HTMLButtonElement>("off");
 	const compact = el<HTMLButtonElement>("compact");
 	const wisp = el<HTMLInputElement>("wisp");
-	wisp.value = (KW.config.wisp ?? [...__KW_WISP__])[0] ?? "";
+	const configuredWisp = (KW.config.wisp ?? [...__KW_WISP__])[0];
+	wisp.value = configuredWisp ? absolute(configuredWisp).href.replace(/^http/, "ws") : "";
 	el("network").onclick = () => {
 		try {
 			const value = wisp.value.trim();
