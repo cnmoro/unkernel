@@ -23,6 +23,7 @@ try {
         process.env.NATIVE_TEMPLATE ?? join(root, 'vendor/build/disk/kwdata.kwsparse.gz'), data]);
     await writeFile(join(dir, 'host.txt'), 'native Android shared folder\n');
     for (const reboot of [false, true]) {
+        if (reboot) execFileSync(options.executable, ['--grow-disk', data, '--size-gib', '12']);
         let colors = 0;
         vm = await NativeMachine.start({...options, onFrame: frame => {
             const unique = new Set<number>();
@@ -30,6 +31,12 @@ try {
             colors = Math.max(colors, unique.size);
         }});
         await vm.ready(240000);
+        if (reboot) {
+            const capacity = await vm.exec('/system/bin/df', ['-k', '/data'], {user: 'root'});
+            assert.equal(capacity.exitCode, 0, capacity.stderr);
+            assert.ok(Number(capacity.stdout.trim().split('\n').at(-1)!.trim().split(/\s+/)[1]) > 10 * 1024 ** 2, capacity.stdout);
+            console.log('NATIVE_ANDROID_GROW_PASS');
+        }
         const shared = await vm.mount(dir, false);
         const files = await vm.exec('/system/bin/sh', ['-ec', `cat ${shared}/host.txt; ${reboot ? 'cat /data/local/tmp/native-marker' : 'echo native-android-persistent > /data/local/tmp/native-marker'}; cat /data/local/tmp/native-marker > ${shared}/guest.txt; sync`], {user: 'root'});
         assert.equal(files.exitCode, 0, files.stderr);

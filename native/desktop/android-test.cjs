@@ -50,10 +50,18 @@ const os = require('node:os');
             const end = Date.now() + timeout;
             while (Date.now() < end) {
                 await fs.rm(activityFile, {force: true});
-                await page.evaluate(() => window.nativeLinux.write('(dumpsys activity activities | grep -E "(topResumedActivity|mResumedActivity)"; logcat -d -s ActivityTaskManager:I | grep "Displayed com.android.launcher3/") > /mnt/folder1/activity.txt\r'));
-                await new Promise(resolve => setTimeout(resolve, 10000));
-                const state = await fs.readFile(activityFile, 'utf8').catch(() => '');
+                await page.evaluate(() => window.nativeLinux.write('(dumpsys activity activities | grep -E "(topResumedActivity|mResumedActivity)"; logcat -d -s ActivityTaskManager:I | grep "Displayed com.android.launcher3/") > /mnt/folder1/activity.pending; mv /mnt/folder1/activity.pending /mnt/folder1/activity.txt\r'));
+                // A slow guest can take longer than the polling interval. Wait
+                // for an atomic result instead of queuing overlapping commands.
+                let state;
+                const queryEnd = Math.min(end, Date.now() + 120000);
+                while (state === undefined && Date.now() < queryEnd) {
+                    state = await fs.readFile(activityFile, 'utf8').catch(() => undefined);
+                    if (state === undefined) await new Promise(resolve => setTimeout(resolve, 1000));
+                }
+                if (state === undefined) throw new Error('Android activity query did not finish');
                 if (state.split('\n').some(line => line.includes('ResumedActivity') && line.includes(packageName)) && (packageName !== 'com.android.launcher3' || state.includes('Displayed com.android.launcher3/'))) return;
+                await new Promise(resolve => setTimeout(resolve, 5000));
             }
             throw new Error(`Android did not resume ${packageName}`);
         }
