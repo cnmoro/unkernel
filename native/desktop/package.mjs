@@ -32,6 +32,21 @@ try {
         await fs.copyFile(process.env.KW_NATIVE_SMP_RUNTIME, path.join(resources, name));
         if (platform !== 'win32') await fs.chmod(path.join(resources, name), 0o755);
     }
+    const androidRuntime = process.env.KW_NATIVE_ANDROID_RUNTIME;
+    const androidAssets = process.env.KW_NATIVE_ANDROID_ASSETS;
+    if (!!androidRuntime !== !!androidAssets || (process.env.KW_NATIVE_ANDROID_SMP_RUNTIME && !androidRuntime)) throw new Error('Android packaging requires KW_NATIVE_ANDROID_RUNTIME and KW_NATIVE_ANDROID_ASSETS together');
+    if (androidRuntime) {
+        const name = platform === 'win32' ? 'unkernel-native-android.exe' : 'unkernel-native-android';
+        await fs.copyFile(androidRuntime, path.join(resources, name));
+        if (platform !== 'win32') await fs.chmod(path.join(resources, name), 0o755);
+        if (process.env.KW_NATIVE_ANDROID_SMP_RUNTIME) {
+            const smpName = platform === 'win32' ? 'unkernel-native-android-smp.exe' : 'unkernel-native-android-smp';
+            await fs.copyFile(process.env.KW_NATIVE_ANDROID_SMP_RUNTIME, path.join(resources, smpName));
+            if (platform !== 'win32') await fs.chmod(path.join(resources, smpName), 0o755);
+        }
+        await fs.copyFile(path.join(androidAssets, 'base.cpio'), path.join(resources, 'android-base.cpio'));
+        await fs.copyFile(path.join(androidAssets, 'android.erofs'), path.join(resources, 'android.erofs'));
+    }
     for (const file of ['base.cpio', 'debian.erofs', 'kwdata.kwsparse.gz']) await fs.copyFile(path.join(assets, file), path.join(resources, file));
     if (platform === 'win32') {
         const deps = process.env.KW_WINDOWS_DEPS ?? path.join(root, 'vendor/toolchain/native-windows');
@@ -56,7 +71,7 @@ try {
     await fs.writeFile(path.join(resources, 'build.json'), JSON.stringify({
         commit: execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim(),
         dirty: !!execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {cwd: root, encoding: 'utf8'}).trim(),
-        platform, arch, version: pkg.version, jit: hasJit, smp: !!process.env.KW_NATIVE_SMP_RUNTIME,
+        platform, arch, version: pkg.version, android: !!androidRuntime, jit: hasJit, smp: !!process.env.KW_NATIVE_SMP_RUNTIME,
     }, null, 2));
     await fs.copyFile(path.join(root, 'LICENSE'), path.join(resources, 'LICENSE'));
     await fs.copyFile(path.join(root, 'native/README.md'), path.join(resources, 'README.md'));

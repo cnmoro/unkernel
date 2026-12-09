@@ -18,6 +18,18 @@ const run = promisify(execFile);
 const root = path.resolve(__dirname, '../../..');
 const resources = process.env.KW_NATIVE_RESOURCES ?? path.join(process.resourcesPath, 'native');
 const executable = path.join(resources, process.platform === 'win32' ? 'unkernel-native.exe' : 'unkernel-native');
+const androidExecutable = path.join(resources, process.platform === 'win32' ? 'unkernel-native-android.exe' : 'unkernel-native-android');
+const androidSmpExecutable = path.join(resources, process.platform === 'win32' ? 'unkernel-native-android-smp.exe' : 'unkernel-native-android-smp');
+const androidInitrd = path.join(resources, 'android-base.cpio');
+const androidDistro = path.join(resources, 'android.erofs');
+let androidCaps: {hasJit: boolean; hasSmpJit: boolean; maxCpus: number; maxMemory: number} | undefined;
+let currentGuest: 'debian' | 'android' = 'debian';
+let pendingFrame = false, pendingAudio = 0;
+let lastFrame: {width: number; height: number; rgba: Uint8Array} | undefined;
+function sendFrame() {
+    if (pendingFrame || !lastFrame || window.isDestroyed()) return;
+    pendingFrame = true; window.webContents.send('android-frame', lastFrame); lastFrame = undefined;
+}
 const smpExecutable = path.join(resources, process.platform === 'win32' ? 'unkernel-native-smp.exe' : 'unkernel-native-smp');
 let hasJit = false, hasSmpJit = false, maxCpus = 1;
 let featuresPromise: Promise<void> | undefined;
@@ -28,16 +40,21 @@ let window: BrowserWindow;
 let vm: NativeMachine | undefined;
 let terminal: Pty | undefined;
 let storage: string | undefined;
+let temporaryDiskDirectory: string | undefined;
+async function removeTemporaryDisk() {
+    const directory = temporaryDiskDirectory; temporaryDiskDirectory = undefined;
+    if (directory) await fs.rm(directory, {recursive: true, force: true});
+}
 let booting = false, closing = false;
 let vnc: WebSocketServer | undefined;
 let bootLog = '';
 let maxMemory = Math.max(512, Math.min(262144, Math.floor(os.totalmem() / 1048576) - 2048));
 async function loadFeatures() {
     featuresPromise ??= (async () => {
-        const read = async (file: string) => {
+        const read = async (file: string, guest = 'debian') => {
             const output = await run(file, ['--features'], {windowsHide: true, timeout: 10000, maxBuffer: 65536});
             const info = JSON.parse(output.stdout);
-            if (info.guest !== 'debian') throw new Error('The Debian window requires the Debian native runtime');
+            if (info.guest !== guest) throw new Error(`The ${guest} session requires its matching native runtime`);
             if (typeof info.jit !== 'boolean' || !Number.isInteger(info.maxCpus) || info.maxCpus < 1 || info.maxCpus > 16 || !Number.isInteger(info.maxMemoryMiB) || info.maxMemoryMiB < 128 || info.maxMemoryMiB > 262144) throw new Error('Invalid native runtime capabilities');
             return info;
         };
@@ -50,6 +67,17 @@ async function loadFeatures() {
                 maxMemory = Math.min(maxMemory, smp.maxMemoryMiB);
             } catch (error) {report(`Multicore runtime unavailable: ${error}\n`);}
         }
+        if ([androidExecutable, androidInitrd, androidDistro].every(existsSync)) {
+            try {
+                const up = await read(androidExecutable, 'android');
+                androidCaps = {hasJit: up.jit, hasSmpJit: false, maxCpus: 1, maxMemory: Math.min(maxMemory, up.maxMemoryMiB)};
+                if (existsSync(androidSmpExecutable)) {
+                    const smp = await read(androidSmpExecutable, 'android');
+                    androidCaps.maxCpus = Math.min(smp.maxCpus, os.availableParallelism()); androidCaps.hasSmpJit = smp.jit;
+                    androidCaps.maxMemory = Math.min(androidCaps.maxMemory, smp.maxMemoryMiB);
+                }
+            } catch (error) {androidCaps = undefined; report(`Android runtime unavailable: ${error}\n`);}
+        }
     })();
     return featuresPromise;
 }
@@ -57,12 +85,22 @@ async function prepareFile(file: string) {
     if (process.platform === 'win32') await run(executable, ['--sparse-file', file], {windowsHide: true});
 }
 
-async function dataDisk(gib: number) {
-    if (!storage) return undefined;
-    const destination = path.join(storage, 'unkernel-native-data.img');
+function guestName(value: unknown): 'debian' | 'android' {
+    if (value !== 'debian' && value !== 'android') throw new Error('Unknown guest system');
+    return value;
+}
+function diskName(guest: 'debian' | 'android') {return guest === 'android' ? 'unkernel-native-android.img' : 'unkernel-native-data.img';}
+async function dataDisk(gib: number, guest: 'debian' | 'android') {
+    let directory = storage;
+    if (!directory) {
+        if (guest !== 'android') return undefined;
+        directory = await fs.mkdtemp(path.join(os.tmpdir(), 'unkernel-android-session-'));
+        temporaryDiskDirectory = directory;
+    }
+    const destination = path.join(directory, diskName(guest));
     if (!existsSync(destination)) {
         const image = await readKwsparse(await fs.readFile(template));
-        const temporary = path.join(storage, `.unkernel-create-${randomBytes(8).toString('hex')}`);
+        const temporary = path.join(directory, `.unkernel-create-${randomBytes(8).toString('hex')}`);
         let file = await fs.open(temporary, 'wx', 0o600);
         try {
             if (process.platform === 'win32') {await file.close(); await prepareFile(temporary); file = await fs.open(temporary, 'r+');}
@@ -91,7 +129,8 @@ function report(text: string) {
     if (!window.isDestroyed()) window.webContents.send('log', text);
 }
 async function startVnc() {
-    if (!vm) throw new Error('Start Debian first');
+    if (!vm) throw new Error('Start a guest first');
+    if (currentGuest !== 'debian') throw new Error('Android uses its own display');
     vnc?.clients.forEach(client => client.close()); vnc?.close();
     const socket = await vm.desktop();
     const token = randomBytes(32).toString('hex');
@@ -140,20 +179,20 @@ async function main() {
     window.on('close', event => {
         if (!vm || closing) return;
         event.preventDefault(); closing = true;
-        report('Shutting down Debian and flushing its disk…');
+        report('Shutting down the guest and flushing its disk…');
         void vm.shutdown().then(code => {
             if (code !== 0) throw new Error(`Native runtime stopped with code ${code}; disk flush could not be confirmed.`);
             window.destroy();
         }).catch(error => {
             closing = false; report(String(error));
-            void dialog.showMessageBox(window, {type: 'error', message: 'Debian did not shut down cleanly.', detail: 'The window is staying open so you can inspect the terminal and retry.', buttons: ['OK']});
+            void dialog.showMessageBox(window, {type: 'error', message: 'The guest did not shut down cleanly.', detail: 'The window is staying open so you can inspect the terminal and retry.', buttons: ['OK']});
         });
     });
     ipcMain.handle('info', async event => {
         trusted(event);
         const ready = [executable, initrd, distro, template].every(existsSync);
         if (ready) await loadFeatures();
-        return {maxMemory, hasJit, hasSmpJit, maxCpus, memory: Math.min(4096, Math.floor(maxMemory / 2)), ready, resources, root};
+        return {maxMemory, hasJit, hasSmpJit, maxCpus, memory: Math.max(512, Math.min(4096, Math.floor(maxMemory / 2))), ready, resources, root, android: androidCaps};
     });
     ipcMain.handle('diagnostics', async event => {
         trusted(event);
@@ -181,36 +220,50 @@ async function main() {
         return storage ?? null;
     });
     ipcMain.handle('boot', async (event, options) => {
-        trusted(event); if (vm || booting) throw new Error('Debian is already running');
+        trusted(event); if (vm || booting) throw new Error('A guest is already running');
         await loadFeatures();
+        const guest = guestName(options?.guest ?? 'debian');
+        const caps = guest === 'android' ? androidCaps : {hasJit, hasSmpJit, maxCpus, maxMemory};
+        if (!caps) throw new Error('Android runtime assets are unavailable');
+        const upExe = guest === 'android' ? androidExecutable : executable;
+        const smpExe = guest === 'android' ? androidSmpExecutable : smpExecutable;
         const memory = options?.memory, gib = options?.diskGiB;
         const cpus = options?.cpus ?? 1;
         const zramMiB = options?.zramMiB;
         if (!Number.isInteger(zramMiB) || zramMiB < 0 || zramMiB > memory) throw new Error('Compressed swap capacity must be between 0 and guest RAM in MiB');
         const jit = options?.jit ?? false;
-        if (typeof jit !== 'boolean' || (jit && !(cpus === 1 ? hasJit : hasSmpJit))) throw new Error('This runtime was built without JIT support');
-        if (!Number.isInteger(memory) || memory < 512 || memory > maxMemory || !Number.isInteger(gib) || gib < 4 || gib > 1024) throw new Error('Invalid memory or disk size');
-        if (!Number.isInteger(cpus) || cpus < 1 || cpus > maxCpus || (cpus > 1 && !existsSync(smpExecutable))) throw new Error('Requested CPU configuration is unavailable');
+        if (typeof jit !== 'boolean' || (jit && !(cpus === 1 ? caps.hasJit : caps.hasSmpJit))) throw new Error('This runtime was built without JIT support');
+        if (!Number.isInteger(memory) || memory < 512 || memory > caps.maxMemory || (guest === 'android' && memory < 2048) || !Number.isInteger(gib) || gib < 4 || gib > 1024) throw new Error('Invalid memory or disk size');
+        if (!Number.isInteger(cpus) || cpus < 1 || cpus > caps.maxCpus || (cpus > 1 && !existsSync(smpExe))) throw new Error('Requested CPU configuration is unavailable');
         booting = true;
         try {
-            const data = await dataDisk(gib);
-            const current = await NativeMachine.start({executable: cpus > 1 ? smpExecutable : executable, initrd, distro, data, memoryMiB: memory, cpus, zramMiB, jit: jit ? true : undefined,
+            const data = await dataDisk(gib, guest);
+            currentGuest = guest; pendingFrame = false; pendingAudio = 0; lastFrame = undefined;
+            const current = await NativeMachine.start({guest, executable: cpus > 1 ? smpExe : upExe, initrd: guest === 'android' ? androidInitrd : initrd, distro: guest === 'android' ? androidDistro : distro, data, memoryMiB: memory, cpus, zramMiB, jit: jit ? true : undefined,
+                onFrame: guest === 'android' ? frame => {lastFrame = frame; sendFrame();} : undefined,
+                onAudio: guest === 'android' ? chunk => {
+                    if (window.isDestroyed() || (chunk.event === 5 && pendingAudio >= 32)) return;
+                    if (chunk.event === 5) pendingAudio++;
+                    window.webContents.send('android-audio', chunk);
+                } : undefined,
                 onConsole: report, onLog: report}); vm = current;
-            void current.exited.then(code => { if (vm === current) vm = undefined; terminal = undefined; vnc?.close(); if (!window.isDestroyed()) window.webContents.send('exit', code); });
-            await current.ready(); terminal = await current.terminal();
+            void current.exited.then(code => { void removeTemporaryDisk().catch(error => report(String(error))); if (vm === current) vm = undefined; terminal = undefined; vnc?.close(); if (!window.isDestroyed()) window.webContents.send('exit', code); });
+            await current.ready(guest === 'android' ? 240000 : 120000); terminal = await current.terminal();
             void (async () => { const reader = terminal!.output.getReader(); try {for (;;) {const r = await reader.read(); if (r.done) break; if (!window.isDestroyed()) window.webContents.send('terminal', r.value);}} catch (error) {report(String(error));} finally {reader.releaseLock();} })();
-            return {persistent: !!data};
+            return {persistent: !!storage};
         } catch (error) {
             // Keep shutdown available if the process started but guest services failed.
             if (vm) window.webContents.send('boot-failed-running', true);
+            else await removeTemporaryDisk();
             throw error;
         } finally { booting = false; }
     });
-    ipcMain.handle('import-folder', async event => {
+    ipcMain.handle('import-folder', async (event, value) => {
         trusted(event);
+        const guest = guestName(value ?? 'debian');
         if (vm || booting) throw new Error('Shut down before importing a disk');
         if (!storage) throw new Error('Choose a destination storage folder first');
-        const destination = path.join(storage, 'unkernel-native-data.img');
+        const destination = path.join(storage, diskName(guest));
         if (existsSync(destination)) throw new Error('The destination already has a native disk. Choose an empty storage folder.');
         const selected = await dialog.showOpenDialog(window, {title: 'Choose the unkernel-data folder of a stopped browser session', properties: ['openDirectory']});
         if (selected.canceled) return null;
@@ -221,12 +274,20 @@ async function main() {
     ipcMain.handle('desktop', async event => {trusted(event); return startVnc();});
     ipcMain.handle('shutdown', async event => {trusted(event); if (vm) return vm.shutdown();});
     ipcMain.handle('mount', async (event, readOnly) => {
-        trusted(event); if (!vm) throw new Error('Start Debian first');
+        trusted(event); if (!vm) throw new Error('Start a guest first');
         if (typeof readOnly !== 'boolean') throw new Error('Invalid folder mode');
         const result = await dialog.showOpenDialog(window, {properties: ['openDirectory']});
         if (result.canceled) return null;
         return vm.mount(result.filePaths[0]!, readOnly);
     });
+    ipcMain.handle('android-action', async (event, code) => {
+        trusted(event); if (!vm || currentGuest !== 'android' || ![3, 4, 187].includes(code)) throw new Error('Invalid Android action');
+        const result = await vm.exec('/system/bin/input', ['keyevent', String(code)], {user: 'root'});
+        if (result.exitCode !== 0) throw new Error(result.stderr || 'Android action failed');
+    });
+    ipcMain.on('android-audio-ack', event => {trusted(event); pendingAudio = Math.max(0, pendingAudio - 1);});
+    ipcMain.on('android-frame-ack', event => {trusted(event); pendingFrame = false; sendFrame();});
+    ipcMain.on('android-input', (event, events) => {trusted(event); if (currentGuest === 'android' && vm && Array.isArray(events)) {try {vm.input(events);} catch (error) {report(String(error));}}});
     ipcMain.on('terminal-write', (event, data) => {trusted(event); if (typeof data === 'string' && data.length <= 65536) void terminal?.write(data).catch(error => report(String(error)));});
     ipcMain.on('terminal-resize', (event, cols, rows) => {trusted(event); if (Number.isInteger(cols) && cols > 0 && cols <= 1000 && Number.isInteger(rows) && rows > 0 && rows <= 1000) terminal?.resize(cols, rows);});
     await window.loadFile(path.join(__dirname, 'index.html'));

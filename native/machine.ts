@@ -153,7 +153,7 @@ export class NativeMachine {
     exec(file: string, args: string[] = [], options: ExecOptions = {}) {
         return execSubprocess(this.vsock, file, args, {...options, encoding: 'utf8'});
     }
-    terminal(cols = 100, rows = 30) { return spawnPty(this.vsock, undefined, [], {cols, rows}); }
+    terminal(cols = 100, rows = 30) { return spawnPty(this.vsock, this.#guest === 'android' ? '/system/bin/sh' : undefined, [], {cols, rows, ...(this.#guest === 'android' ? {user: 'root'} : {})}); }
     connect(port: number) { return connectGuest(this.vsock, port); }
     async desktop() {
         const result = await this.exec('/bin/systemctl', ['start', 'kw-desktop.service'], {user: 'root'});

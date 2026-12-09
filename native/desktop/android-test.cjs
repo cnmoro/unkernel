@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 cnmoro
+const {_electron: electron} = require('playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+(async () => {
+    const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'native-android-window-'));
+    let app;
+    try {
+        app = await electron.launch({args: [__dirname], env: {...process.env}});
+        await app.evaluate(({dialog}, folder) => {dialog.showOpenDialog = async () => ({canceled: false, filePaths: [folder]});}, folder);
+        const page = await app.firstWindow(); page.setDefaultTimeout(30000);
+        const errors = []; page.on('pageerror', error => errors.push(error.message));
+        await page.waitForFunction(() => !document.querySelector('#boot').disabled);
+        await page.locator('#guest').selectOption('android');
+        await page.locator('#memory').fill('8192');
+        await page.locator('#storage').click();
+        await page.locator('#boot').click();
+        await page.waitForFunction(() => document.querySelector('#setup').hidden, {}, {timeout: 240000});
+        await page.locator('#readonly').uncheck(); await page.locator('#mount').click();
+        await page.waitForFunction(() => document.querySelector('#status').textContent.includes('/mnt/folder1'));
+        await page.locator('#terminal-tab').click();
+        await page.evaluate(() => window.nativeLinux.write('echo native-android-window > /data/local/tmp/window-marker; cat /data/local/tmp/window-marker > /mnt/folder1/marker.txt\r'));
+        const end = Date.now() + 30000;
+        while (true) {
+            try {assert.match(await fs.readFile(path.join(folder, 'marker.txt'), 'utf8'), /native-android-window/); break;}
+            catch (error) {if (Date.now() > end) throw error; await new Promise(resolve => setTimeout(resolve, 500));}
+        }
+        await page.locator('#desktop-tab').click();
+        await page.waitForFunction(() => {
+            const canvas = document.querySelector('#android-canvas');
+            const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data, colors = new Set();
+            for (let i = 0; i < pixels.length; i += 64) colors.add((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2]);
+            return colors.size > 32;
+        }, {}, {timeout: 900000});
+        await page.screenshot({path: process.env.NATIVE_ANDROID_SCREENSHOT ?? path.join(folder, 'android.png')});
+        await page.locator('#android-home').click();
+        await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(1000, 900));
+        await page.locator('#android-canvas').click({position: {x: 120, y: 120}});
+        assert.equal(errors.length, 0, errors.join('\n'));
+        await page.locator('#shutdown').click();
+        await page.waitForFunction(() => document.querySelector('#status').textContent === 'Shut down · disk flushed', {}, {timeout: 180000});
+        assert.ok((await fs.stat(path.join(folder, 'unkernel-native-android.img'))).size >= 8 * 1024 ** 3);
+        await assert.rejects(fs.stat(path.join(folder, 'unkernel-native-data.img')), {code: 'ENOENT'});
+        console.log('NATIVE_ANDROID_WINDOW_FOLDER_INPUT_SHUTDOWN_PASS');
+    } finally {
+        if (app) {const process = app.process(); await app.close().catch(() => process.kill('SIGKILL'));}
+        await fs.rm(folder, {recursive: true, force: true});
+    }
+})().catch(error => {console.error(error); process.exitCode = 1;});

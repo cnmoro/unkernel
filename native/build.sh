@@ -17,7 +17,7 @@ case "$guest" in
     debian) ;;
     android)
         android=1; suffix=-android; runtime=unkernel-native-android
-        kernel_root=${KW_ANDROID_BUILD:-"$root/vendor/android-build"}
+        kernel_root=${KW_NATIVE_ANDROID_BUILD:-"$root/vendor/build/native/android-kernel"}
         ;;
     *) echo 'KW_NATIVE_GUEST must be debian or android' >&2; exit 1 ;;
 esac

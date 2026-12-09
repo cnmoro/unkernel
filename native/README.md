@@ -17,7 +17,7 @@ the machine's physical RAM minus 2 GiB. A 32 GiB guest has been tested with a
 and two-CPU JIT. The Windows UP JIT also passed this allocation test under
 Wine. Larger configurations are not yet validated.
 The separate Android kernel ABI has experimental 2D graphics and input transport;
-Android is not yet available in the native window.
+Android can be enabled with separate assets; full Android acceptance is pending.
 
 ## Build the runtime
 
@@ -82,41 +82,80 @@ consume guest RAM on demand. The matching base initramfs supplies the native
 service override even when the Debian image predates this support. Browser
 boots retain their existing zram setup.
 
-## Android kernel validation
+## Native Android (experimental)
 
-`KW_NATIVE_GUEST=android` selects separate generated sources and an executable
-named `unkernel-native-android`. Build the pinned Android kernel and base
-initramfs with `android/build.sh` first, then:
+Android uses a separate kernel ABI, image, initramfs and saved disk. Build its
+pinned browser assets as described in `android/README.md`, then build the native
+software-display kernel separately:
 
 ```sh
-KW_NATIVE_GUEST=android KW_ANDROID_BUILD="$PWD/vendor/android-build" native/build.sh
-vendor/build/native/host-android/unkernel-native-android \
-  --initrd vendor/android-build/initramfs/base-test.cpio --memory 1024 \
-  --append 'console=hvc0 rdinit=/usr/bin/kwtest' --timeout 180
+android/build.sh kernel
+android/build.sh image
+native/android-kernel.sh
+KW_NATIVE_GUEST=android native/build.sh
+KW_NATIVE_GUEST=android KW_NATIVE_SMP=1 native/build.sh
 ```
 
-The experimental virtio-gpu 2D backend advertises no host 3D acceleration.
-It transports RGBA frames over the authenticated local connection and accepts
-keyboard/tablet events. Queue bounds and pixel transfers pass sanitizer tests;
-framing, input order and queue limits pass loopback tests. A real Android image
-reaches SurfaceFlinger and produces a blank frame; full launcher boot is still
-under investigation. Camera and microphone are explicitly unavailable. PCM playback now passes a
-guest-to-host sample check (48,000 stereo frames); audible playback in the window
-is not implemented yet.
-The Linux UP interpreter and JIT, plus the two-CPU JIT, passed Android's kernel suite; the JIT also
-wrote and verified 5 GiB in an 8 GiB guest, including pages above 4 GiB. This is
-not an Android launcher/GUI boot and must not be described as a completed native
-Android port. The Debian window checks the runtime's reported guest ABI and
-refuses an Android executable. Keep all images and saved disks separate.
+`native/android-kernel.sh` creates an isolated Linux worktree and allows the
+Android minigbm allocator's per-resource dumb-buffer ioctls on DRM render nodes.
+Without this compatibility change, SurfaceFlinger starts but buffer allocation
+fails with EACCES and the screen stays blank. The regression test fails on the
+original kernel and passes on the corrected two-CPU kernel. Browser kernel
+outputs are not modified. `KW_NATIVE_ANDROID_BUILD` overrides the new kernel
+output directory (default `vendor/build/native/android-kernel`);
+`KW_ANDROID_SOURCE` selects the prepared Android source directory.
 
-For the Android SMP kernel, include `kw.smp=boot` when running `kwtest`: this
-kernel otherwise defers bringing up secondary CPUs until an idle period, allowing
-a short test to finish on one CPU. The native Android SDK sets this parameter.
-Its two-CPU test passed concurrent atomics, migration and cross-CPU JIT code
-invalidation. `native/tests/audio.ts` checks the PCM transport using the Android
-base without a distro; `native/tests/android.ts` is the full launcher/reboot test,
-which is still pending a passing run. Both accept `NATIVE_EXE` and `NATIVE_INITRD`;
-the latter also accepts `NATIVE_DISTRO`, `NATIVE_TEMPLATE` and `NATIVE_CPUS`.
+The native runtime outputs are `vendor/build/native/host-android/unkernel-native-android`
+and `host-android-smp/unkernel-native-android`. To enable the optional Cranelift JIT,
+configure their CMake build with the matching `WASMTIME_ROOT` as described below.
+The window enables Android only when matching runtime assets are present:
+
+- `unkernel-native-android` (append `.exe` on Windows), optionally `unkernel-native-android-smp`;
+- `android-base.cpio`, copied from Android's `initramfs/base.cpio`;
+- `android.erofs`, copied from Android's `android/android.erofs`.
+
+Use the same native resource directory as Debian. The system selector keeps
+Debian's saved `unkernel-native-data.img` separate from Android's
+`unkernel-native-android.img`, including when importing a browser folder. A
+nonpersistent Android session uses a temporary local disk removed when its
+process exits; Android requires a disk even for a temporary session. Mapped
+folders appear at `/mnt/folderN`. The window supplies a terminal, portrait canvas,
+keyboard/touch controls and bounded PCM playback. The compressed-swap control is
+currently Debian-only. Camera/microphone, USB and Bluetooth passthrough are absent.
+
+Graphics use virtio-gpu 2D and Android software rendering, with no host GPU or
+VirGL acceleration advertised. First boot is slow. Full launcher/window/reboot
+acceptance remains under test; do not present this as a completed Android release.
+The two-CPU kernel/JIT suite, shared-folder read/write, 2D queue bounds and PCM
+transport tests pass. The PCM test checks 48,000 stereo frames plus OSS drain
+padding; it does not prove sound from physical speakers. UP tests also wrote and
+verified 5 GiB in an 8 GiB guest, including pages above 4 GiB.
+
+For Android SMP kernel tests, add `kw.smp=boot`; otherwise that kernel defers
+secondary CPUs until an idle period and a short test can finish on one CPU.
+The SDK sets this parameter. Device and acceptance checks:
+
+```sh
+NATIVE_EXE="$PWD/vendor/build/native/host-android-smp/unkernel-native-android" \
+NATIVE_CPUS=2 NATIVE_INITRD="$PWD/vendor/android-build/initramfs/base.cpio" \
+native/tests/android-drm.sh
+
+NATIVE_EXE="$PWD/vendor/build/native/host-android/unkernel-native-android" \
+NATIVE_INITRD="$PWD/vendor/android-build/initramfs/base.cpio" node native/tests/audio.ts
+
+NATIVE_EXE="$PWD/vendor/build/native/host-android-smp/unkernel-native-android" \
+NATIVE_CPUS=2 node native/tests/android.ts
+```
+
+The last test also accepts `NATIVE_DISTRO`, `NATIVE_INITRD` and `NATIVE_TEMPLATE`.
+With the complete resource directory configured, run the Android window check
+with `KW_NATIVE_RESOURCES=/absolute/resources node native/desktop/android-test.cjs`
+(on headless Linux, use `xvfb-run -a`). Tests use disposable disks.
+
+For packaging, additionally set `KW_NATIVE_ANDROID_RUNTIME`, optionally
+`KW_NATIVE_ANDROID_SMP_RUNTIME`, and `KW_NATIVE_ANDROID_ASSETS` (a directory with
+Android's `base.cpio` and `android.erofs`) when running `native/desktop/package.mjs`.
+Use executables built for the package's OS and architecture.
 
 Use `CC=clang KW_NATIVE_CFLAGS='-O2 -DNDEBUG' native/build.sh` for a fresh native
 build with Clang and lower optimization cost. CI uses this for its Linux test
@@ -286,8 +325,10 @@ receives an ad-hoc signature for local development, preserving the separately
 signed native runtimes. This is not a Developer ID signature or notarization.
 Packaging must run on macOS: `macos-libraries.py` copies non-system dylibs,
 rewrites their loader paths and applies ad-hoc signatures with JIT entitlements.
-Real-Mac execution, Developer ID signing and notarization still need validation.
-Do not advertise the compile-only artifact as a finished Mac app.
+The native Apple Silicon build passes kernel, services, crash recovery, discard,
+zram and packaged two-boot GUI tests on the macOS CI runner. Successful workflow
+runs retain the tested application archive for 14 days. Developer ID signing and
+notarization still require release credentials; the ad-hoc build is for development.
 
 ## Checks and current limits
 
@@ -367,12 +408,12 @@ configured size in `free` is not considered sufficient validation.
 | 1. Branch and native architecture | Implemented |
 | 2. Kernel boot and stackful task switching | Linux and Windows/Wine kwtest pass |
 | 3. More than 4 GiB RAM | Linux 32 GiB boot and 17 GiB allocation verified with UP interpreter and SMP JIT |
-| 4. Debian/systemd, then SMP | Linux 2/4-CPU kernel tests pass; 2-CPU systemd/network/desktop tests pass; Windows/Wine 2-CPU kernel tests pass; real Windows/Mac SMP pending |
+| 4. Debian/systemd, then SMP | Linux 2/4-CPU kernel tests pass; 2-CPU systemd/network/desktop tests pass; Windows/Wine 2-CPU kernel tests pass; macOS ARM64 kernel/service tests pass in CI; real Windows pending |
 | 5. Persistent disk, import, growth | Wasm-to-native package/files/permissions import passes with original folder unchanged; Linux crash recovery, growth and automatic space reclamation pass |
 | 6. Local networking and mapped folders | HTTPS/folder tests and Tailscale installation/TUN pass; two authenticated native guests exchange HTTP through a controlled tailnet via DERP |
 | 7. Native JIT | UP and SMP implemented; Linux 2/4-CPU and Windows/Wine 2-CPU kernel tests pass; 5 GiB allocation verified with shared JIT memory; tuning in progress |
 | 8. Desktop window | Terminal/graphical session, resize, sharing, reboot and 8→12 GiB growth pass on Linux |
-| 9. Windows/macOS delivery | Windows cross-build/Wine tested; real Windows/Mac validation pending |
+| 9. Windows/macOS delivery | Linux and macOS ARM64 packaged GUI pass in CI; Windows cross-build/Wine tested, real Windows pending |
 | 10. Native Android | Separate kernel ABI and UP CPU/JIT tests pass, including 5 GiB allocation; experimental 2D GPU and input transport implemented, stereo PCM transport passes; full Android session/UI integration pending |
 
 Measurements above are development checks from December 2026. Wine tests cover
