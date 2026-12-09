@@ -45,9 +45,17 @@ static void timer_free(void *timer, void *opaque) {
     if (*p) { struct timer *t = *p; *p = t->next; free(t); }
 }
 static void timer_mod(void *timer, int64_t expires, void *opaque) { ((struct timer *)timer)->expires = expires; }
+#ifdef _WIN32
+static void fd_notify(slirp_os_socket fd, void *opaque) {}
+#else
 static void fd_notify(int fd, void *opaque) {}
+#endif
 static void notify(void *opaque) {}
+#ifdef _WIN32
+static int add_poll(slirp_os_socket fd, int events, void *opaque) {
+#else
 static int add_poll(int fd, int events, void *opaque) {
+#endif
     if (nfds == capacity) {
         size_t new_capacity = capacity ? capacity * 2 : 64;
         void *p = realloc(fds, new_capacity * sizeof(*fds)); if (!p) abort();
@@ -56,7 +64,13 @@ static int add_poll(int fd, int events, void *opaque) {
     short e = 0;
     if (events & SLIRP_POLL_IN) e |= POLLIN;
     if (events & SLIRP_POLL_OUT) e |= POLLOUT;
+#ifdef _WIN32
+    /* Winsock rejects POLLPRI with WSAEINVAL. Its out-of-band flag is
+       POLLRDBAND; use the socket-sized libslirp API to preserve SOCKET handles. */
+    if (events & SLIRP_POLL_PRI) e |= POLLRDBAND;
+#else
     if (events & SLIRP_POLL_PRI) e |= POLLPRI;
+#endif
     fds[nfds] = (struct pollfd){ .fd = fd, .events = e };
     return nfds++;
 }
@@ -64,7 +78,11 @@ static int get_events(int index, void *opaque) {
     int e = 0; short r = fds[index].revents;
     if (r & POLLIN) e |= SLIRP_POLL_IN;
     if (r & POLLOUT) e |= SLIRP_POLL_OUT;
+#ifdef _WIN32
+    if (r & POLLRDBAND) e |= SLIRP_POLL_PRI;
+#else
     if (r & POLLPRI) e |= SLIRP_POLL_PRI;
+#endif
     if (r & POLLERR) e |= SLIRP_POLL_ERR;
     if (r & POLLHUP) e |= SLIRP_POLL_HUP;
     return e;
@@ -74,6 +92,9 @@ int net_open(void) {
     WSADATA data; if (WSAStartup(MAKEWORD(2, 2), &data)) return -1;
 #endif
     SlirpConfig cfg = { .version = 4, .in_enabled = true, .disable_host_loopback = true };
+#ifdef _WIN32
+    cfg.version = 6; /* Socket-sized callbacks were introduced in config v6. */
+#endif
     inet_pton(AF_INET, "10.0.2.0", &cfg.vnetwork);
     inet_pton(AF_INET, "255.255.255.0", &cfg.vnetmask);
     inet_pton(AF_INET, "10.0.2.2", &cfg.vhost);
@@ -81,7 +102,13 @@ int net_open(void) {
     inet_pton(AF_INET, "10.0.2.15", &cfg.vdhcp_start);
     static const SlirpCb cb = { .send_packet = receive_packet, .guest_error = guest_error,
         .clock_get_ns = clock_ns, .timer_new = timer_new, .timer_free = timer_free,
-        .timer_mod = timer_mod, .register_poll_fd = fd_notify, .unregister_poll_fd = fd_notify, .notify = notify };
+        .timer_mod = timer_mod, .notify = notify,
+#ifdef _WIN32
+        .register_poll_socket = fd_notify, .unregister_poll_socket = fd_notify,
+#else
+        .register_poll_fd = fd_notify, .unregister_poll_fd = fd_notify,
+#endif
+    };
     stack = slirp_new(&cfg, &cb, NULL); return stack ? 0 : -1;
 }
 void net_poll(void) {
@@ -94,8 +121,13 @@ void net_poll(void) {
         t->expires = -1; t->cb(t->arg);
     }
     uint32_t timeout = 0; nfds = 0;
+#ifdef _WIN32
+    slirp_pollfds_fill_socket(stack, &timeout, add_poll, NULL);
+#else
     slirp_pollfds_fill(stack, &timeout, add_poll, NULL);
-    int result = poll(fds, nfds, 0);
+#endif
+    /* WSAPoll also rejects an empty descriptor array. */
+    int result = nfds ? poll(fds, nfds, 0) : 0;
     slirp_pollfds_poll(stack, result < 0, get_events, NULL);
 }
 static unsigned sum16(const uint8_t *p, size_t n, unsigned sum) {
