@@ -284,7 +284,8 @@ async function main() {
             date: new Date().toISOString(), version: app.getVersion(), platform: process.platform,
             arch: process.arch, osRelease: os.release(), totalMemory: os.totalmem(), freeMemory: os.freemem(),
             availableCpus: os.availableParallelism(), guest: currentGuest, running: !!vm, resources, storage, disk,
-            versions: process.versions, graphics: app.getGPUFeatureStatus(), gpu: await app.getGPUInfo('basic'), bootLog,
+            versions: process.versions, graphics: app.getGPUFeatureStatus(),
+            gpu: await app.getGPUInfo('basic').catch(error => ({error: String(error)})), bootLog,
         }, null, 2), {mode: 0o600});
         return true;
     });

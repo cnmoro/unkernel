@@ -61,11 +61,14 @@ const os = require('node:os');
             }
             await page.screenshot({path: path.join(screenshots, `terminal-${reboot ? 'reboot' : 'first'}.png`)});
             await page.getByText('Boot log and diagnostics', {exact: true}).click();
+            // Diagnostics must still export after Chromium disables GPU access.
+            if (reboot) await app.evaluate(({app}) => {app.getGPUInfo = async () => {throw new Error('GPU unavailable for diagnostics test');};});
             await page.locator('#diagnostics').click();
             await page.waitForFunction(() => document.querySelector('#status').textContent === 'Diagnostics exported');
             const diagnostics = JSON.parse(await fs.readFile(path.join(folder, 'diagnostics.json'), 'utf8'));
             assert.equal(diagnostics.running, true);
             assert.equal(diagnostics.platform, process.platform);
+            if (reboot) assert.match(diagnostics.gpu.error, /GPU unavailable for diagnostics test/);
             assert.match(diagnostics.bootLog, /native: AOT kernel/);
             if (process.env.NATIVE_JIT === '1') assert.match(diagnostics.bootLog, /Cranelift CPU JIT enabled/);
             else assert.doesNotMatch(diagnostics.bootLog, /Cranelift CPU JIT enabled/);
