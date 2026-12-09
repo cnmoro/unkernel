@@ -13,7 +13,7 @@ const vm = await NativeMachine.start({
     initrd: process.env.NATIVE_INITRD ?? join(root, 'vendor/build/initramfs/base.cpio'),
     distro: process.env.NATIVE_DISTRO ?? join(root, 'vendor/build/distro/debian.erofs'),
     data: process.env.NATIVE_DATA,
-    memoryMiB: 2048, timeout: 180,
+    memoryMiB: Number(process.env.NATIVE_MEMORY_MIB ?? 2048), timeout: 180,
     cpus: Number(process.env.NATIVE_CPUS ?? 1),
     jit: process.env.NATIVE_JIT === '1' ? true : undefined,
     onConsole: text => process.stdout.write(text), onLog: text => process.stderr.write(text),
