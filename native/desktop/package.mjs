@@ -21,6 +21,9 @@ try {
     const pkg = JSON.parse(await fs.readFile(path.join(here, 'package.json'), 'utf8'));
     await fs.writeFile(path.join(app, 'package.json'), JSON.stringify({name: pkg.name, version: pkg.version, main: 'dist/main.cjs', license: pkg.license}));
     await fs.copyFile(runtime, path.join(resources, platform === 'win32' ? 'unkernel-native.exe' : 'unkernel-native'));
+    const jitLibrary = platform === 'win32' ? 'wasmtime.dll' : platform === 'darwin' ? 'libwasmtime.dylib' : 'libwasmtime.so';
+    try {await fs.copyFile(path.join(path.dirname(runtime), jitLibrary), path.join(resources, jitLibrary));}
+    catch (error) {if (error.code !== 'ENOENT') throw error;}
     if (platform !== 'win32') await fs.chmod(path.join(resources, 'unkernel-native'), 0o755);
     for (const file of ['base.cpio', 'debian.erofs', 'kwdata.kwsparse.gz']) await fs.copyFile(path.join(assets, file), path.join(resources, file));
     if (platform === 'win32') {

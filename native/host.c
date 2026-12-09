@@ -7,6 +7,10 @@
 #include "wasm-rt-exceptions.h"
 #include "platform.h"
 #include "bridge.h"
+#ifdef KW_NATIVE_JIT
+#include "jit.h"
+static int use_jit = 1, jit_ready;
+#endif
 #include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -60,6 +64,9 @@ static void poll_network(void) {
 #define input_ready native_input_ready
 static void cleanup(void) {
     int failed = 0;
+#ifdef KW_NATIVE_JIT
+    if (jit_ready) jit_close();
+#endif
     bridge_close();
 #ifdef KW_NATIVE_NETWORK
     net_close();
@@ -227,9 +234,24 @@ u32 w2c_wasi__snapshot__preview1_poll_oneoff(struct w2c_wasi__snapshot__preview1
 u32 w2c_wasi__snapshot__preview1_sched_yield(struct w2c_wasi__snapshot__preview1 *w) { check_stop(); poll_network(); return 0; }
 void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1 *w, u32 code) { fprintf(stderr, "native: guest exit %u\n", code); exit(code <= 255 ? code : 255); }
 
-u32 w2c_unkernel_kw_host_jit_caps(struct w2c_unkernel *h) { return 0; }
-u32 w2c_unkernel_kw_host_jit_compile(struct w2c_unkernel *h, u64 p, u64 n, u32 slot, u32 flags) { return (uint32_t)-38; }
-void w2c_unkernel_kw_host_jit_free(struct w2c_unkernel *h, u32 slot) {}
+u32 w2c_unkernel_kw_host_jit_caps(struct w2c_unkernel *h) {
+#ifdef KW_NATIVE_JIT
+    return jit_ready ? 49 : 0; /* available + generic instruction table + SIMD */
+#else
+    return 0;
+#endif
+}
+u32 w2c_unkernel_kw_host_jit_compile(struct w2c_unkernel *h, u64 p, u64 n, u32 slot, u32 flags) {
+#ifdef KW_NATIVE_JIT
+    if (jit_ready) return jit_compile(mem(p, n), n, slot);
+#endif
+    return (uint32_t)-38;
+}
+void w2c_unkernel_kw_host_jit_free(struct w2c_unkernel *h, u32 slot) {
+#ifdef KW_NATIVE_JIT
+    if (jit_ready) jit_free(slot);
+#endif
+}
 u32 w2c_unkernel_wasm_driver_console_size(struct w2c_unkernel *h) {
     return native_console_size();
 }
@@ -319,8 +341,11 @@ int main(int argc, char **argv) {
     if (net_open()) fatal("cannot initialize local network");
 #endif
     for (int i = 1; i < argc; i++) {
+#ifdef KW_NATIVE_JIT
+        if (!strcmp(argv[i], "--no-jit")) {use_jit = 0; continue;}
+#endif
         if (!strcmp(argv[i], "--help")) {
-            puts("unkernel-native --initrd FILE [--memory MiB] [--append CMDLINE] [--disk-ro FILE] [--disk FILE] [--timeout SECONDS] [--forward HOST: GUEST] [--bridge PORT]\nunkernel-native --grow-disk FILE --size-gib N\nDisks are attached in argument order. Forward syntax has no spaces and binds only loopback. This experimental build uses one CPU, without JIT."); return 0;
+            puts("unkernel-native --initrd FILE [--memory MiB] [--append CMDLINE] [--disk-ro FILE] [--disk FILE] [--timeout SECONDS] [--forward HOST:GUEST] [--bridge PORT]\nunkernel-native --grow-disk FILE --size-gib N\nDisks are attached in argument order. Forward syntax has no spaces and binds only loopback. This build uses one CPU. JIT-enabled builds accept --no-jit."); return 0;
         }
         if (i + 1 >= argc) fatal("missing option value");
         const char *key = argv[i++], *value = argv[i];
@@ -366,10 +391,17 @@ int main(int argc, char **argv) {
     wasm_rt_init();
     wasm_rt_allocate_memory(&env.memory, mib * 16, mib * 16, true, 65536);
     if (!env.memory.data) fatal("cannot allocate guest memory");
-    fprintf(stderr, "native: AOT kernel, %" PRIu64 " MiB, one CPU, interpreter\n", mib);
+    fprintf(stderr, "native: AOT kernel, %" PRIu64 " MiB, one CPU\n", mib);
     int trap = wasm_rt_impl_try();
     if (trap) { fprintf(stderr, "native: trap: %s\n", wasm_rt_strerror(trap)); return 254; }
     wasm2c_kernel_instantiate(&kernel, &env, &host, &wasi);
+#ifdef KW_NATIVE_JIT
+    if (use_jit) {
+        if (jit_open(&env.memory, w2c_kernel_0x5F_indirect_function_table(&kernel))) fatal("native JIT initialization failed");
+        jit_ready = 1;
+        fprintf(stderr, "native: Cranelift CPU JIT enabled\n");
+    }
+#endif
     if (seconds) deadline = now_ns(0) + seconds * 1000000000;
     w2c_kernel_0x5Fstart(&kernel);
     fatal("kernel entry returned");

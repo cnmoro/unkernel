@@ -20,7 +20,7 @@ const os = require('node:os');
             await page.waitForFunction(() => !document.querySelector('#boot').disabled);
             await page.locator('#storage').click();
             await page.waitForFunction(() => document.querySelector('#storage-name').textContent !== 'Temporary session');
-            await page.locator('#memory').fill('8192');
+            await page.locator('#memory').fill(String(Math.min(8192, Number(await page.locator('#memory').getAttribute('max')))));
             await page.locator('#disk').fill(reboot ? '12' : '8');
             await page.locator('#auto-desktop').check();
             await page.locator('#boot').click();

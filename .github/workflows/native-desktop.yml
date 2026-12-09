@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 cnmoro
+name: Native desktop
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/native-desktop]
+    paths: ['native/**', '.github/workflows/native-desktop.yml']
+permissions:
+  contents: read
+concurrency:
+  group: native-desktop-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  sources:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      KW_RELEASE: '1'
+      JOBS: '4'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.16.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - name: Install build tools
+        run: |
+          sudo install -d -m 0755 /etc/apt/keyrings
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/apt.llvm.org.asc >/dev/null
+          echo 'deb [signed-by=/etc/apt/keyrings/apt.llvm.org.asc] http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main' | sudo tee /etc/apt/sources.list.d/llvm-22.list >/dev/null
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang-22 lld-22 llvm-22 cmake ninja-build flex bison bc m4 e2fsprogs patch libslirp-dev
+          echo /usr/lib/llvm-22/bin >> "$GITHUB_PATH"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            vendor/build/lld22/bin/lld
+            vendor/toolchain/bin
+          key: native-toolchain-${{ hashFiles('kernel/build.sh', 'kernel/patches/llvm/**') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: vendor/downloads
+          key: native-downloads-${{ hashFiles('guest/**/pins.sh', 'kernel/tools/env.sh', 'native/*pins*') }}
+      - name: Build matching kernel and Debian assets
+        run: |
+          pnpm install --frozen-lockfile
+          kernel/build.sh kernel
+          kernel/build.sh datadisk
+          kernel/build.sh base
+          kernel/build.sh distro debian
+          native/build.sh
+      - name: Prepare platform inputs
+        run: |
+          mkdir -p native-input/assets
+          cp -r vendor/build/native/generated native-input/generated
+          cp vendor/build/initramfs/base.cpio vendor/build/initramfs/base-test.cpio native-input/assets/
+          cp vendor/build/distro/debian.erofs vendor/build/disk/kwdata.kwsparse.gz native-input/assets/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-input
+          path: native-input
+          compression-level: 1
+          retention-days: 7
+  platforms:
+    needs: sources
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+            arch: x64
+            jit: x86_64-linux
+          - os: windows-2025
+            platform: win32
+            arch: x64
+            jit: x86_64-windows
+          - os: macos-15
+            platform: darwin
+            arch: arm64
+            jit: aarch64-macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: native-input
+          path: native-input
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: 0.16.0
+      - name: Dependencies
+        run: |
+          git clone --depth 1 --branch 1.0.39 https://github.com/WebAssembly/wabt.git vendor/src/wabt-native
+          test "$(git -C vendor/src/wabt-native rev-parse HEAD)" = ad75c5edcdff96d73c245b57fbc07607aaca9f95
+          python native/wasmtime-deps.py '${{ matrix.jit }}'
+          npm ci --prefix native/desktop
+          npm run setup --prefix native/desktop
+          npm run build --prefix native/desktop
+      - name: Platform dependencies
+        run: |
+          case '${{ matrix.platform }}' in
+            linux) sudo apt-get update -q; sudo apt-get install -y libslirp-dev xvfb ;;
+            darwin) brew install libslirp ;;
+            win32) native/windows-deps.sh ;;
+          esac
+      - name: Compile native host
+        run: |
+          args=()
+          case '${{ matrix.platform }}' in
+            win32)
+              args+=(-G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/native/cmake/windows-zig.cmake")
+              args+=(-DSLIRP_INCLUDE_DIR="$PWD/vendor/toolchain/native-windows/mingw64/include" -DSLIRP_LIBRARY="$PWD/vendor/toolchain/native-windows/mingw64/lib/libslirp.dll.a")
+              ;;
+            darwin) args+=(-DCMAKE_PREFIX_PATH="$(brew --prefix)") ;;
+          esac
+          cmake -S native -B native-build "${args[@]}" -DWABT_ROOT="$PWD/vendor/src/wabt-native" -DKERNEL_C_DIR="$PWD/native-input/generated" -DWASMTIME_ROOT="$PWD/vendor/toolchain/wasmtime-${{ matrix.jit }}/wasmtime-v48.0.11-${{ matrix.jit }}-c-api" -DCMAKE_BUILD_TYPE=Release
+          cmake --build native-build --parallel 4
+          if [ '${{ matrix.platform }}' = win32 ]; then
+            for dll in libslirp-0 libglib-2.0-0 libintl-8 libpcre2-8-0 libiconv-2; do cp "vendor/toolchain/native-windows/mingw64/bin/$dll.dll" native-build/; done
+          fi
+      - name: Kernel and service tests
+        run: |
+          exe="$PWD/native-build/unkernel-native"
+          if [ '${{ matrix.platform }}' = win32 ]; then exe="$(cygpath -m "$exe.exe")"; fi
+          "$exe" --initrd "$PWD/native-input/assets/base-test.cpio" --memory 1024 --append 'console=hvc0 rdinit=/usr/bin/kwtest' --timeout 180 > kwtest.log 2>&1
+          grep -q 'kwtest: 0 failure(s)' kwtest.log
+          node --test native/tests/import-folder.ts
+          python -m unittest discover -s native/tests -p test_disk.py
+          export NATIVE_EXE="$exe" NATIVE_INITRD="$PWD/native-input/assets/base.cpio" NATIVE_DISTRO="$PWD/native-input/assets/debian.erofs"
+          if [ '${{ matrix.platform }}' = win32 ]; then
+            NATIVE_INITRD=$(cygpath -m "$NATIVE_INITRD"); NATIVE_DISTRO=$(cygpath -m "$NATIVE_DISTRO")
+          fi
+          node native/tests/integration.ts > integration.log 2>&1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: native-${{ matrix.platform }}-${{ matrix.arch }}-logs
+          path: |
+            kwtest.log
+            integration.log
+          retention-days: 14

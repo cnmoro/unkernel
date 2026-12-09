@@ -19,7 +19,8 @@
 The `feat/native-desktop` branch includes a separate native kernel backend,
 8 GiB memory validation, Debian/systemd, local networking, persistent disk files
 and an Electron terminal/XFCE window. See [native build instructions and current
-limitations](native/README.md). Native JIT, SMP and Android are still pending;
+limitations](native/README.md). An optional native CPU JIT is available; SMP and
+Android are still pending;
 the Windows runtime has been tested through Wine, not on a physical Windows PC.
 
 ## What this fork adds

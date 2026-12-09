@@ -7,10 +7,10 @@ Electron provides the window, terminal, noVNC display and folder picker.
 
 The Memory64 kernel is converted ahead of time to C with pinned WABT 1.0.39 and
 compiled to a native executable. WebAssembly is a build intermediate. ARM64 user
-instructions run through the interpreter compiled into that executable. This is
+instructions use an AOT interpreter and an optional native Cranelift JIT. This is
 not hardware virtualization: an x86 Windows PC still emulates ARM64 instructions.
-One CPU is currently supported. Native JIT, SMP and the separate Android ABI are
-not implemented in this backend.
+One CPU is currently supported. SMP and the separate Android ABI are not yet
+implemented in this backend.
 
 ## Build the runtime
 
@@ -49,6 +49,24 @@ Omit `--disk` for a temporary session. `sudo shutdown -h now` powers off the gue
 then the host flushes and closes its disks. Exit codes are 0 (poweroff), 2
 (restart), 124 (test timeout), 253 (panic), 254 (trap) and 255 (host failure).
 `--timeout SECONDS` forcibly stops a test; it is not a clean shutdown.
+
+## Optional native CPU JIT
+
+Fetch the checksum-pinned Wasmtime C API with `python3 native/wasmtime-deps.py
+x86_64-linux` (or `x86_64-windows` / `aarch64-macos`). Pass the printed directory as
+`-DWASMTIME_ROOT=...` when configuring CMake. The runtime then compiles hot ARM64
+blocks to native machine code using Cranelift. Its IR remains WebAssembly; the
+Linux kernel itself stays AOT C. Both tiers access the same guest memory.
+`--no-jit` selects the interpreter for comparison. A build without this dependency
+uses the interpreter. CMake copies the JIT shared library beside the executable.
+The Windows import library is `lib/wasmtime.dll.lib`, not the static `.lib`.
+
+Linux and Windows/Wine kernel tests passed with native JIT; the 5 GiB allocation
+test also passed with JIT. Kernel-suite timing is not a desktop benchmark.
+Cranelift compilation and host-call overhead still need workload tuning; do not
+assume all applications are faster. `KW_NATIVE_JIT_TRACE=1` logs compilation and
+call samples for diagnosis. Wasmtime is pinned to 48.0.11 with its Apache-2.0
+license and LLVM exception.
 
 ## Window with terminal and XFCE
 
@@ -166,7 +184,7 @@ in `free` is not considered sufficient validation.
 | 4. Debian/systemd, then SMP | Debian/systemd work; SMP pending |
 | 5. Persistent disk, import, growth | Implemented; importer tests pass |
 | 6. Local networking and mapped folders | HTTPS, read/write and read-only tests pass on Linux and Windows/Wine |
-| 7. Native JIT | Pending; interpreter only |
+| 7. Native JIT | Cranelift backend implemented; kernel and high-memory checks pass; performance tuning in progress |
 | 8. Desktop window | Terminal/graphical session, resize, sharing, reboot and 8→12 GiB growth pass on Linux |
 | 9. Windows/macOS delivery | Windows cross-build/Wine tested; real Windows/Mac validation pending |
 | 10. Native Android | Pending; separate ABI and graphics host required |
