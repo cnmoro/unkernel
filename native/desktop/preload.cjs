@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('nativeLinux', {
   tapAdapters: () => ipcRenderer.invoke('tap-adapters'),
   networkSetup: action => ipcRenderer.invoke('network-setup', action),
+  fullscreen: enabled => ipcRenderer.invoke('fullscreen', enabled),
   info: () => ipcRenderer.invoke('info'),
   diagnostics: () => ipcRenderer.invoke('diagnostics'),
   chooseStorage: () => ipcRenderer.invoke('choose-storage'),
@@ -21,7 +22,7 @@ contextBridge.exposeInMainWorld('nativeLinux', {
   write: data => ipcRenderer.send('terminal-write', data),
   resize: (cols, rows) => ipcRenderer.send('terminal-resize', cols, rows),
   on: (event, callback) => {
-    if (!['terminal', 'log', 'exit', 'boot-failed-running', 'android-frame', 'android-audio', 'host-clipboard', 'desktop-clipboard-shortcut'].includes(event)) throw new Error('Unsupported event');
+    if (!['fullscreen-changed', 'terminal', 'log', 'exit', 'boot-failed-running', 'android-frame', 'android-audio', 'host-clipboard', 'desktop-clipboard-shortcut'].includes(event)) throw new Error('Unsupported event');
     const listener = (_, value) => callback(value);
     ipcRenderer.on(event, listener);
     return () => ipcRenderer.removeListener(event, listener);

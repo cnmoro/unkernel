@@ -136,7 +136,12 @@ export interface P9Server {
 
 /** @internal Listen on vsock port 564. Throws a VsockError EADDRINUSE if the port is taken. */
 export function serve9p(vsock: Vsock, log: (msg: string) => void = () => {}): P9Server {
-	return new Server(vsock, log);
+	return serve9pConnections(handler => vsock.listen(P9_PORT, handler), log);
+}
+
+/** @internal Serve the same bounded protocol over an authenticated stream transport. */
+export function serve9pConnections(listen: (handler: (conn: VsockConnection) => void) => Pick<VsockListener, "close">, log: (msg: string) => void = () => {}): P9Server {
+	return new Server(listen, log);
 }
 
 // --- Encoding -----------------------------------------------------------------
@@ -383,7 +388,7 @@ class Export implements P9Export {
 
 class Server implements P9Server {
 	readonly log: (msg: string) => void;
-	#listener: VsockListener;
+	#listener: Pick<VsockListener, "close">;
 	#exports = new Map<string, Export>();
 	/** Exports per backend: its close() runs when the last one goes. */
 	#users = new Map<Fs, number>();
@@ -391,9 +396,9 @@ class Server implements P9Server {
 	next = 1;
 	#closed = false;
 
-	constructor(vsock: Vsock, log: (msg: string) => void) {
+	constructor(listen: (handler: (conn: VsockConnection) => void) => Pick<VsockListener, "close">, log: (msg: string) => void) {
 		this.log = log;
-		this.#listener = vsock.listen(P9_PORT, (conn) => {
+		this.#listener = listen((conn) => {
 			const c = new Connection(this, conn);
 			this.#conns.add(c);
 			void c.run().finally(() => this.#conns.delete(c));

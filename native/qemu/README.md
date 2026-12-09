@@ -1,0 +1,115 @@
+# Hardware-accelerated Debian desktop
+
+This backend runs conventional Debian 13 with QEMU: x86-64 with Windows Hypervisor
+Platform (WHPX) on Windows, and ARM64 with Hypervisor Framework (HVF) on Apple
+Silicon. Linux development hosts use KVM. The application never silently switches
+to CPU emulation when hardware acceleration is unavailable. Android is excluded.
+
+The Electron window retains terminal/desktop switching, text clipboard sharing,
+folder selection and clean shutdown. Full screen hides the application's header,
+toolbar and diagnostic panel. Press **Ctrl+Alt+F**, or move the pointer to the top
+centre and click **Exit full screen**, to leave it. The **Start desktop in full
+screen** option is saved on the host. The macOS window uses the native full-screen
+Space. noVNC requests the guest resolution for the available window area.
+Hardware CPU execution does not imply GPU passthrough or accelerated Linux 3D.
+
+## Windows setup
+
+Enable CPU virtualization in firmware and **Windows Hypervisor Platform** in
+Windows Features, then restart Windows if requested. QEMU is bundled with the app;
+users do not install QEMU separately. An unavailable hypervisor produces a boot
+error with setup instructions instead of starting a slower emulator. Windows x64
+uses an amd64 Debian image. The optional TAP Ethernet bridge still needs the
+separate driver/bridge setup documented in [the native guide](../README.md).
+
+## macOS setup
+
+Use the Apple Silicon build on an Apple Silicon Mac. QEMU and its dependencies
+are bundled and signed with the Hypervisor Framework entitlement. Development
+packages have ad-hoc signatures; a public release requires Developer ID signing
+and notarization. The Windows x64 image cannot be opened as an ARM64 installation.
+
+## Storage and sharing
+
+Choose a local folder to keep a self-contained `unkernel-qemu-amd64.qcow2` or
+`unkernel-qemu-arm64.qcow2` disk, together with its matching JSON identity file.
+Back up or move **both files**, with Linux shut down. The identity contains the
+private control credentials for that installation; it is not a public manifest.
+The disk has no external backing image, so it does not depend on the application
+installation directory. QEMU uses its disk locking and flush mechanisms; ext4
+provides journal recovery. A crash can still lose unsynced writes. Never run two
+copies against one disk. Capacity only grows, and the guest expands its root
+filesystem after boot. Scheduled and clean-shutdown TRIM reclaim free blocks.
+Without a selected folder, the app uses a temporary installation and deletes it
+after QEMU exits.
+
+Earlier Unkernel/browser disks have a different kernel, architecture or layout.
+This backend does not overwrite or boot them. It asks before creating a separate
+installation in a folder containing an earlier native disk. Files need migration;
+ARM64 packages cannot simply become x86-64 packages on Windows.
+
+Shared folders use the existing bounded 9P server, tunneled over the VM's private
+SSH connection. Mounts appear as `/mnt/folder1`, `/mnt/folder2`, etc. The host
+explicitly selects each folder and its read-only/read-write policy. No public SSH
+or file-sharing listener is opened on the host network. VNC listens only on guest
+loopback and is carried over the authenticated SSH connection. A separate key pair
+and pinned guest host key are generated for each installation.
+
+## Build images
+
+Use Docker on the development host. Downloads are pinned by SHA-512 in
+`images.json`; output is kept outside the source tree. Each image is provisioned
+with systemd, XFCE, TigerVNC, SSH and common development tools, then cleaned of its
+build credentials and cloud-init identity before publication.
+
+```sh
+docker build -t unkernel-qemu-builder -f native/qemu/Dockerfile native/qemu
+docker run --rm -v "$PWD:/work" -w /work unkernel-qemu-builder \
+  python3 native/qemu/build-image.py amd64 --output /work/vendor/build/qemu/amd64
+docker run --rm -v "$PWD:/work" -w /work unkernel-qemu-builder \
+  python3 native/qemu/build-image.py arm64 --output /work/vendor/build/qemu/arm64
+```
+
+TCG is explicitly used by the image builder so it can cross-build without changing
+host firmware. That is separate from the application's mandatory WHPX/HVF/KVM
+selection. The builder refuses to overwrite an existing in-progress disk.
+
+## Package
+
+Build the desktop UI from `native/desktop` with `npm ci` and `npm run build`.
+For Windows, extract the checksum-pinned QEMU distribution with:
+
+```sh
+python3 native/qemu/windows-runtime.py vendor/toolchain/qemu-windows
+KW_QEMU_RUNTIME="$PWD/vendor/toolchain/qemu-windows/runtime" \
+KW_QEMU_IMAGE="$PWD/vendor/build/qemu/amd64/debian.qcow2" \
+  node native/qemu/package.mjs win32 x64
+```
+
+Use the existing `native/desktop/installer.py` to turn the complete Windows app
+folder into a per-user installer. On an Apple Silicon Mac, install QEMU with
+Homebrew for the build, and run:
+
+```sh
+KW_QEMU_RUNTIME="$(brew --prefix qemu)" \
+KW_QEMU_IMAGE="$PWD/vendor/build/qemu/arm64/debian.qcow2" \
+  node native/qemu/package.mjs darwin arm64
+```
+
+The Mac packager copies dependent dylibs, rewrites loader paths and signs the
+bundled QEMU executable. Packaging must run on macOS. Keep upstream licenses and
+corresponding source information with distributions.
+
+## Validation
+
+```sh
+node --test native/qemu/tests/config.ts
+node --test test/9p.test.ts
+node node_modules/typescript/bin/tsc -p native/desktop/tsconfig.json --noEmit
+KW_QEMU_RESOURCES=/absolute/path/to/resources node native/qemu/tests/integration.ts
+```
+
+`KW_QEMU_TEST_TCG=1` is an explicit development-test override for hosts without a
+hypervisor. Results under that override prove guest functionality, not WHPX/HVF
+availability or hardware-accelerated performance. Real Windows and Apple Silicon
+acceptance must confirm the reported accelerator and full-screen behavior.

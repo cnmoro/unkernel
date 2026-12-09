@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 cnmoro
+import {copyRuntimeDependencies} from './runtime-deps.mjs';
 import {packager} from '@electron/packager';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
@@ -19,6 +20,7 @@ try {
     const app = path.join(stage, 'app'), resources = path.join(stage, 'native');
     await fs.mkdir(app); await fs.mkdir(resources);
     await fs.cp(path.join(here, 'dist'), path.join(app, 'dist'), {recursive: true});
+    await copyRuntimeDependencies(app);
     const pkg = JSON.parse(await fs.readFile(path.join(here, 'package.json'), 'utf8'));
     await fs.writeFile(path.join(app, 'package.json'), JSON.stringify({name: pkg.name, version: pkg.version, main: 'dist/main.cjs', license: pkg.license}));
     await fs.copyFile(runtime, path.join(resources, platform === 'win32' ? 'unkernel-native.exe' : 'unkernel-native'));

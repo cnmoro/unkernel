@@ -12,6 +12,7 @@ const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open($('terminal')
 let rfb, running = false, guest = 'debian';
 const heldKeys = new Set();
 const macKeyboard = /Mac/.test(navigator.platform);
+const modifiers = [[0xffe3, 'ControlLeft'], [0xffe1, 'ShiftLeft'], [0xffe2, 'ShiftRight'], [macKeyboard ? 0xffe9 : 0xffeb, 'MetaLeft'], [macKeyboard ? 0xffeb : 0xffec, 'MetaRight']];
 async function refreshAdapters() {
     const selected = $('tap').value || localStorage.getItem('tapAdapter');
     const adapters = await api.tapAdapters();
@@ -42,7 +43,6 @@ api.on('desktop-clipboard-shortcut', ({key, shift, text}) => {
     if (typeof text === 'string') rfb.clipboardPasteFrom(text);
     // Preserve physical modifiers, including a Control/Command release that
     // arrived while the main process forwarded the shortcut.
-    const modifiers = [[0xffe3, 'ControlLeft'], [0xffe1, 'ShiftLeft'], [0xffe2, 'ShiftRight'], [macKeyboard ? 0xffe9 : 0xffeb, 'MetaLeft'], [macKeyboard ? 0xffeb : 0xffec, 'MetaRight']];
     for (const [sym, code] of modifiers) rfb.sendKey(sym, code, code === 'ControlLeft' || (code === 'ShiftLeft' && shift));
     rfb.sendKey(key.charCodeAt(0), 'Key' + key.toUpperCase());
     for (const [sym, code] of modifiers) rfb.sendKey(sym, code, heldKeys.has(code));
@@ -61,7 +61,7 @@ async function showDesktop() {
         rfb = new RFB($('desktop'), url); rfb.resizeSession = true; rfb.scaleViewport = true;
         rfb.addEventListener('clipboard', e => {if ($('clipboard').checked) void api.clipboardWrite(e.detail.text).catch(error);});
         rfb.addEventListener('disconnect', () => { void clipboardState(false); rfb = undefined; if (running) $('status').textContent = 'Desktop disconnected'; });
-        rfb.addEventListener('connect', () => {$('status').textContent = 'Running'; void clipboardState();});
+        rfb.addEventListener('connect', () => {$('status').textContent = 'Running'; void clipboardState(); if ($('start-fullscreen').checked) void api.fullscreen(true);});
     }
     rfb.resizeSession = true; void clipboardState();
 }
@@ -113,7 +113,22 @@ api.info().then(info => {
     };
     $('guest').querySelector('[value=android]').disabled = !info.android || info.android.maxMemory < 2048;
     $('guest').onchange = chooseGuest; chooseGuest();
+    if (info.backend === 'qemu') {
+        $('guest').closest('label').hidden = true; $('import').hidden = true;
+        for (const id of ['jit','light-drag','simple-background']) {$(id).checked = false; $(id).closest('label').hidden = true;}
+        $('cpus').value = Math.min(4, info.maxCpus); $('disk').min = 12; $('disk').value = 32; $('auto-desktop').checked = true;
+    }
     $('boot').disabled = !info.ready;
     if (!info.ready) { error(`Runtime assets are missing in ${info.resources}`); }
     size();
 }).catch(e => {$('boot').disabled = true; error(e);});
+
+$('fullscreen').onclick = () => api.fullscreen(true).catch(error);
+$('exit-fullscreen').onclick = () => api.fullscreen(false).catch(error);
+$('start-fullscreen').checked = localStorage.getItem('startFullscreen') === 'true';
+$('start-fullscreen').onchange = () => localStorage.setItem('startFullscreen', String($('start-fullscreen').checked));
+api.on('fullscreen-changed', enabled => {
+    document.body.classList.toggle('fullscreen', enabled);
+    if (rfb) for (const [sym, code] of [...modifiers, [0xffe4, 'ControlRight'], [0xffe9, 'AltLeft'], [0xffea, 'AltRight']]) rfb.sendKey(sym, code, false);
+    heldKeys.clear(); setTimeout(size, 100);
+});

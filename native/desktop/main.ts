@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { WebSocketServer } from 'ws';
 import {selectedTap, tapAdapters} from './network.ts';
+import { QemuMachine } from './qemu/machine.ts';
 import { NativeMachine } from '../machine.ts';
 import { importFolder } from '../import-folder.ts';
 import { readKwsparse } from '../../js/core/kwsparse.ts';
@@ -18,6 +19,8 @@ import type { Pty } from '../../js/core/tty.ts';
 const run = promisify(execFile);
 const root = path.resolve(__dirname, '../../..');
 const resources = process.env.KW_NATIVE_RESOURCES ?? path.join(process.resourcesPath, 'native');
+const qemuResources = process.env.KW_QEMU_RESOURCES ?? path.join(process.resourcesPath, 'qemu');
+const hardwareBackend = existsSync(path.join(qemuResources, 'qemu.json'));
 const executable = path.join(resources, process.platform === 'win32' ? 'unkernel-native.exe' : 'unkernel-native');
 const androidExecutable = path.join(resources, process.platform === 'win32' ? 'unkernel-native-android.exe' : 'unkernel-native-android');
 const androidSmpExecutable = path.join(resources, process.platform === 'win32' ? 'unkernel-native-android-smp.exe' : 'unkernel-native-android-smp');
@@ -39,7 +42,7 @@ const initrd = path.join(resources, 'base.cpio');
 const distro = path.join(resources, 'debian.erofs');
 const template = path.join(resources, 'kwdata.kwsparse.gz');
 let window: BrowserWindow;
-let vm: NativeMachine | undefined;
+let vm: NativeMachine | QemuMachine | undefined;
 let terminal: Pty | undefined;
 let storage: string | undefined;
 let temporaryDiskDirectory: string | undefined;
@@ -53,6 +56,7 @@ let bootLog = '';
 let maxMemory = Math.max(512, Math.min(262144, Math.floor(os.totalmem() / 1048576) - 2048));
 async function loadFeatures() {
     featuresPromise ??= (async () => {
+        if (hardwareBackend) {maxCpus = Math.min(64, os.availableParallelism()); hasTap = process.platform === 'win32'; return;}
         const read = async (file: string, guest = 'debian') => {
             const output = await run(file, ['--features'], {windowsHide: true, timeout: 10000, maxBuffer: 65536});
             const info = JSON.parse(output.stdout);
@@ -176,8 +180,11 @@ else void main().catch(error => { console.error(error); app.exit(1); });
 async function main() {
     await app.whenReady();
     window = new BrowserWindow({width: 1200, height: 850, minWidth: 740, minHeight: 520,
-        title: 'Unkernel Desktop — cnmoro', backgroundColor: '#15191f',
+        title: 'Unkernel Desktop — cnmoro', fullscreenable: true, autoHideMenuBar: true, backgroundColor: '#15191f',
         webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false}});
+    const fullscreenChanged = () => window.webContents.send('fullscreen-changed', window.isFullScreen());
+    window.on('enter-full-screen', fullscreenChanged); window.on('leave-full-screen', fullscreenChanged);
+    ipcMain.handle('fullscreen', (event, enabled) => {trusted(event); if (typeof enabled !== 'boolean') throw new Error('Invalid fullscreen state'); window.setFullScreen(enabled);});
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
     window.webContents.on('will-navigate', event => event.preventDefault());
     let desktopActive = false, clipboardEnabled = true, lastClipboard: string | undefined;
@@ -228,6 +235,7 @@ async function main() {
     const shortcutKeys = new Set<string>();
     window.webContents.on('before-input-event', (event, input) => {
         const key = input.key.toLowerCase();
+        if (input.type === 'keyDown' && input.control && input.alt && key === 'f') {event.preventDefault(); window.setFullScreen(!window.isFullScreen()); return;}
         if (input.type === 'keyUp' && shortcutKeys.delete(key)) {event.preventDefault(); return;}
         if (!clipboardAllowed() || input.type !== 'keyDown' || input.alt) return;
         const command = process.platform === 'darwin' ? input.meta : input.control;
@@ -256,9 +264,9 @@ async function main() {
     });
     ipcMain.handle('info', async event => {
         trusted(event);
-        const ready = [executable, initrd, distro, template].every(existsSync);
+        const ready = hardwareBackend || [executable, initrd, distro, template].every(existsSync);
         if (ready) await loadFeatures();
-        return {hasTap, maxMemory, hasJit, hasSmpJit, maxCpus, memory: Math.max(512, Math.min(4096, Math.floor(maxMemory / 2))), ready, resources, root, android: androidCaps};
+        return {backend: hardwareBackend ? 'qemu' : 'native', hasTap, maxMemory, hasJit, hasSmpJit, maxCpus, memory: Math.max(512, Math.min(4096, Math.floor(maxMemory / 2))), ready, resources, root, android: androidCaps};
     });
     ipcMain.handle('tap-adapters', async event => {trusted(event); return tapAdapters();});
     ipcMain.handle('network-setup', async (event, action) => {
@@ -284,7 +292,7 @@ async function main() {
         await fs.writeFile(selected.filePath, JSON.stringify({
             date: new Date().toISOString(), version: app.getVersion(), platform: process.platform,
             arch: process.arch, osRelease: os.release(), totalMemory: os.totalmem(), freeMemory: os.freemem(),
-            availableCpus: os.availableParallelism(), guest: currentGuest, running: !!vm, resources, storage, disk,
+            backend: hardwareBackend ? 'qemu' : 'native', availableCpus: os.availableParallelism(), guest: currentGuest, running: !!vm, resources, storage, disk,
             versions: process.versions, graphics: app.getGPUFeatureStatus(),
             gpu: await app.getGPUInfo('basic').catch(error => ({error: String(error)})), bootLog,
         }, null, 2), {mode: 0o600});
@@ -310,15 +318,20 @@ async function main() {
         if (!Number.isInteger(zramMiB) || zramMiB < 0 || zramMiB > memory) throw new Error('Compressed swap capacity must be between 0 and guest RAM in MiB');
         const jit = options?.jit ?? false;
         if (typeof jit !== 'boolean' || (jit && !(cpus === 1 ? caps.hasJit : caps.hasSmpJit))) throw new Error('This runtime was built without JIT support');
-        if (!Number.isInteger(memory) || memory < 512 || memory > caps.maxMemory || (guest === 'android' && memory < 2048) || !Number.isInteger(gib) || gib < 4 || gib > 1024) throw new Error('Invalid memory or disk size');
-        if (!Number.isInteger(cpus) || cpus < 1 || cpus > caps.maxCpus || (cpus > 1 && !existsSync(smpExe))) throw new Error('Requested CPU configuration is unavailable');
+        if (!Number.isInteger(memory) || memory < 512 || memory > caps.maxMemory || (guest === 'android' && memory < 2048) || !Number.isInteger(gib) || gib < (hardwareBackend ? 12 : 4) || gib > 1024) throw new Error('Invalid memory or disk size');
+        if (!Number.isInteger(cpus) || cpus < 1 || cpus > caps.maxCpus || (!hardwareBackend && cpus > 1 && !existsSync(smpExe))) throw new Error('Requested CPU configuration is unavailable');
         const tap = selectedTap(options?.network, options?.tap, hasTap && guest === 'debian');
         if (tap && !(await tapAdapters()).some(a => a.guid.toLowerCase() === tap.toLowerCase())) throw new Error('The selected TAP adapter is no longer installed. Refresh the adapter list.');
         booting = true;
         try {
-            const data = await dataDisk(gib, guest);
+            if (hardwareBackend && guest !== 'debian') throw new Error('The hardware backend supports Debian only');
+            if (hardwareBackend && storage && existsSync(path.join(storage, 'unkernel-native-data.img')) && !existsSync(path.join(storage, process.arch === 'arm64' ? 'unkernel-qemu-arm64.qcow2' : 'unkernel-qemu-amd64.qcow2'))) {
+                const choice = await dialog.showMessageBox(window, {type: 'info', message: 'This folder contains an earlier Linux installation.', detail: 'This version creates a separate Debian installation. The previous disk is preserved; installed applications are not transferred automatically.', buttons: ['Cancel', 'Create separate installation'], defaultId: 0, cancelId: 0});
+                if (choice.response !== 1) throw new Error('New installation cancelled');
+            }
+            const data = hardwareBackend ? undefined : await dataDisk(gib, guest);
             currentGuest = guest; pendingFrame = false; pendingAudio = 0; lastFrame = undefined;
-            const current = await NativeMachine.start({guest, executable: cpus > 1 ? smpExe : upExe, initrd: guest === 'android' ? androidInitrd : initrd, distro: guest === 'android' ? androidDistro : distro, data, memoryMiB: memory, cpus, zramMiB, tap, jit: jit ? true : undefined,
+            const current = hardwareBackend ? await QemuMachine.start({resources: qemuResources, storage, memoryMiB: memory, cpus, diskGiB: gib, zramMiB, tap, onLog: report, testTcg: process.env.KW_QEMU_TEST_TCG === '1'}) : await NativeMachine.start({guest, executable: cpus > 1 ? smpExe : upExe, initrd: guest === 'android' ? androidInitrd : initrd, distro: guest === 'android' ? androidDistro : distro, data, memoryMiB: memory, cpus, zramMiB, tap, jit: jit ? true : undefined,
                 onFrame: guest === 'android' ? frame => {lastFrame = frame; sendFrame();} : undefined,
                 onAudio: guest === 'android' ? chunk => {
                     if (window.isDestroyed() || (chunk.event === 5 && pendingAudio >= 32)) return;
@@ -327,8 +340,8 @@ async function main() {
                 } : undefined,
                 onConsole: report, onLog: report}); vm = current;
             void current.exited.then(code => { void removeTemporaryDisk().catch(error => report(String(error))); if (vm === current) vm = undefined; terminal = undefined; vnc?.close(); if (!window.isDestroyed()) window.webContents.send('exit', code); });
-            await current.ready(guest === 'android' ? 240000 : 120000);
-            if (tap) {await current.lanDhcp(); report('LAN bridge: requesting and renewing an address from your router. Use ip -4 addr show eth0 to inspect the lease.\n');}
+            await current.ready(hardwareBackend ? 300000 : guest === 'android' ? 240000 : 120000);
+            if (tap) {await current.lanDhcp(); report('LAN bridge: requesting and renewing an address from your router. Use ip -4 addr to inspect the lease.\n');}
             terminal = await current.terminal();
             void (async () => { const reader = terminal!.output.getReader(); try {for (;;) {const r = await reader.read(); if (r.done) break; if (!window.isDestroyed()) window.webContents.send('terminal', r.value);}} catch (error) {report(String(error));} finally {reader.releaseLock();} })();
             return {persistent: !!storage};
@@ -341,6 +354,7 @@ async function main() {
     });
     ipcMain.handle('import-folder', async (event, value) => {
         trusted(event);
+        if (hardwareBackend) throw new Error('Browser disks belong to the earlier emulated system. File migration is required for this Debian installation.');
         const guest = guestName(value ?? 'debian');
         if (vm || booting) throw new Error('Shut down before importing a disk');
         if (!storage) throw new Error('Choose a destination storage folder first');
@@ -368,7 +382,7 @@ async function main() {
     });
     ipcMain.on('android-audio-ack', event => {trusted(event); pendingAudio = Math.max(0, pendingAudio - 1);});
     ipcMain.on('android-frame-ack', event => {trusted(event); pendingFrame = false; sendFrame();});
-    ipcMain.on('android-input', (event, events) => {trusted(event); if (currentGuest === 'android' && vm && Array.isArray(events)) {try {vm.input(events);} catch (error) {report(String(error));}}});
+    ipcMain.on('android-input', (event, events) => {trusted(event); if (currentGuest === 'android' && vm instanceof NativeMachine && Array.isArray(events)) {try {vm.input(events);} catch (error) {report(String(error));}}});
     ipcMain.on('terminal-write', (event, data) => {trusted(event); if (typeof data === 'string' && data.length <= 65536) void terminal?.write(data).catch(error => report(String(error)));});
     ipcMain.on('terminal-resize', (event, cols, rows) => {trusted(event); if (Number.isInteger(cols) && cols > 0 && cols <= 1000 && Number.isInteger(rows) && rows > 0 && rows <= 1000) terminal?.resize(cols, rows);});
     await window.loadFile(path.join(__dirname, 'index.html'));
