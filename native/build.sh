@@ -33,15 +33,20 @@ done
 cmake -S "$src" -B "$out/wabt" -DBUILD_TESTS=OFF -DBUILD_TOOLS=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build "$out/wabt" --target wasm2c wasm-objdump -j "$jobs"
 generated="$out/generated$suffix"
-stamp=$(cat "$kernel" "$root/native/patches/"*.patch | shasum -a 256 | cut -d ' ' -f 1)
+stamp=$(cat "$kernel" "$root/native/patches/"*.patch "$root/native/memory-limit.c" "$root/native/memory-limit.h" | shasum -a 256 | cut -d ' ' -f 1)
 if [[ ! -f "$generated/input.sha256" ]] || [[ $(cat "$generated/input.sha256") != "$stamp" ]]; then
     temp=$(mktemp -d "$out/generated.XXXXXXXX")
     trap 'rm -rf "$temp"' EXIT
-    "$out/wabt/wasm2c" "${features[@]}" --module-name=kernel --num-outputs=16 "$kernel" -o "$temp/kernel.c"
+    "${HOST_CC:-cc}" -O2 -DNATIVE_MEMORY_LIMIT_TOOL "$root/native/memory-limit.c" -o "$temp/memory-limit"
+    "$temp/memory-limit" "$kernel" "$temp/native-kernel.wasm"
+    "$out/wabt/wasm2c" "${features[@]}" --module-name=kernel --num-outputs=16 "$temp/native-kernel.wasm" -o "$temp/kernel.c"
     printf '%s\n' "$stamp" > "$temp/input.sha256"
     mkdir -p "$generated"
     # Only replace generated outputs after conversion succeeds.
-    cp "$temp"/* "$generated/"
+    for file in "$temp"/kernel*.c "$temp"/kernel*.h "$temp/input.sha256"; do
+        target="$generated/$(basename "$file")"
+        cmp -s "$file" "$target" || cp "$file" "$target"
+    done
     rm -rf "$temp"
     trap - EXIT
 fi

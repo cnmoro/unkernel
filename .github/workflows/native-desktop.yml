@@ -64,6 +64,8 @@ jobs:
             vendor/build/lld22/bin/lld
             vendor/toolchain/bin
           key: native-toolchain-${{ hashFiles('kernel/build.sh', 'kernel/patches/llvm/**') }}
+      - name: Test native memory import conversion
+        run: python3 native/tests/test-memory-limit.py
       - name: Build matching kernel and Debian assets
         run: |
           pnpm install --frozen-lockfile

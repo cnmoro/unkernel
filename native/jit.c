@@ -3,6 +3,7 @@
  * Compile kwemu's hot blocks to native code using Cranelift. The kernel itself
  * remains AOT C; only emitted, bounded CPU blocks enter Wasmtime. */
 #include "jit.h"
+#include "memory-limit.h"
 #include "kernel.h"
 #include <wasmtime.h>
 #include <stdio.h>
@@ -130,7 +131,16 @@ int jit_compile(const void *bytes, size_t length, uint32_t index) {
     wasmtime_module_t *module = NULL;
     wasm_trap_t *trap = NULL;
     if (!s) return -1;
-    wasmtime_error_t *error = wasmtime_module_new(engine, bytes, length, &module);
+    void *adjusted = NULL;
+#ifdef KW_NATIVE_SMP
+    // Browser blocks declare a 16 GiB maximum. The native shared allocation
+    // can exceed that; preserve its actual fixed size in the import contract.
+    if (memory->pages > 262144 && native_memory_limit(bytes, length, memory->pages, &adjusted, &length)) {
+        free(s); return -1;
+    }
+#endif
+    wasmtime_error_t *error = wasmtime_module_new(engine, adjusted ? adjusted : bytes, length, &module);
+    free(adjusted);
     if (error) goto fail;
     // Only the existing kernel memory and optional generic-instruction table
     // can be imported. No WASI or operating-system services enter JIT modules.

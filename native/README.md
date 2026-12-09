@@ -10,7 +10,12 @@ compiled to a native executable. WebAssembly is a build intermediate. ARM64 user
 instructions use an AOT interpreter and an optional native Cranelift JIT. This is
 not hardware virtualization: an x86 Windows PC still emulates ARM64 instructions.
 Both single-CPU and experimental SMP runtimes support the interpreter and optional
-JIT, with up to 16 CPUs. The separate native Android ABI is not yet implemented.
+JIT, with up to 16 CPUs. Native builds declare a 256 GiB RAM ceiling; the UI
+reserves host RAM and limits the selection to the smaller of that ceiling and
+the machine's physical RAM minus 2 GiB. A 32 GiB guest has been tested with a
+17 GiB allocation, including physical pages above 16 GiB, in the UP interpreter
+and two-CPU JIT. Larger configurations are not yet validated.
+ The separate native Android ABI is not yet implemented.
 
 ## Build the runtime
 
@@ -38,7 +43,9 @@ unlowered `kernel-smp/vmlinux`; this produces `host-smp/unkernel-native` and
 notifications and shared-memory bulk operations. Use `--cpus 2` to select CPUs.
 `KW_NATIVE_BUILD`, `KW_NATIVE_WABT` and `JOBS` override build
 locations and parallelism. `KW_NATIVE_GENERATE_ONLY=1` stops after C generation.
-Generated files and binaries stay under `vendor/` and are not tracked.
+Generated files and binaries stay under `vendor/` and are not tracked. Before
+conversion, `memory-limit.c` rewrites only the maximum of the native copy's
+Memory64 import. The original kernel and its browser memory limits stay intact.
 
 Boot a CLI session, attaching disks in this order:
 
@@ -242,15 +249,24 @@ writes. The Tailscale test checks installation, `/dev/net/tun` and daemon startu
 authenticated tailnet traffic requires a separate end-to-end check.
 
 On a headless Linux builder, run the desktop test under `xvfb-run -a`.
-`high-memory.c`, run as PID 1 with 8 GiB, writes and verifies a 5 GiB allocation
-and checks physical pages above 4 GiB through pagemap. Merely displaying 8 GiB
-in `free` is not considered sufficient validation.
+`native/tests/high-memory.sh` compiles a static PID 1 test, appends it to a
+matching initramfs and checks physical pages through pagemap. It defaults to
+an 8 GiB guest and a 5 GiB allocation. To exercise the former 16 GiB boundary:
+
+```sh
+NATIVE_EXE="$PWD/vendor/build/native/host-smp/unkernel-native" \
+NATIVE_CPUS=2 NATIVE_JIT=1 NATIVE_MEMORY_MIB=32768 \
+NATIVE_TOUCH_GIB=17 NATIVE_BOUNDARY_GIB=16 native/tests/high-memory.sh
+```
+
+Run only on a host with sufficient available memory. Merely displaying the
+configured size in `free` is not considered sufficient validation.
 
 | Stage | Current state |
 | --- | --- |
 | 1. Branch and native architecture | Implemented |
 | 2. Kernel boot and stackful task switching | Linux and Windows/Wine kwtest pass |
-| 3. More than 4 GiB RAM | Linux 8 GiB boot and 5 GiB allocation verified |
+| 3. More than 4 GiB RAM | Linux 32 GiB boot and 17 GiB allocation verified with UP interpreter and SMP JIT |
 | 4. Debian/systemd, then SMP | Linux 2/4-CPU kernel tests pass; 2-CPU systemd/network/desktop tests pass; Windows/Wine 2-CPU kernel tests pass; real Windows/Mac SMP pending |
 | 5. Persistent disk, import, growth | Importer tests and Linux forced-kill/reboot recovery pass |
 | 6. Local networking and mapped folders | HTTPS and folder tests pass; Tailscale installation/daemon startup pass on Linux; authenticated tailnet traffic pending |
