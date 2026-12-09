@@ -81,5 +81,15 @@ const os = require('node:os');
             }
             console.log(reboot ? 'DESKTOP_REBOOT_GROW_PASS' : 'DESKTOP_XFCE_RESIZE_FOLDER_PASS');
         }
+    } catch (error) {
+        if (app) {
+            const page = await app.firstWindow().catch(() => undefined);
+            if (page) {
+                const state = await page.evaluate(() => ({status: document.querySelector('#status')?.textContent, log: document.querySelector('#log')?.textContent})).catch(() => undefined);
+                console.error('DESKTOP_FAILURE_STATE', JSON.stringify(state));
+                await page.screenshot({path: path.join(screenshots, 'failure.png')}).catch(() => {});
+            }
+        }
+        throw error;
     } finally { if (app) await app.close(); await fs.rm(folder, {recursive: true, force: true}); }
 })().catch(error => {console.error(error); process.exitCode = 1;});
