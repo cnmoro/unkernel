@@ -74,7 +74,7 @@ jobs:
           key: native-toolchain-${{ hashFiles('kernel/build.sh', 'kernel/patches/llvm/**') }}
       - name: Test native graphics queue bounds
         run: |
-          clang -g -O1 -fsanitize=address,undefined -I native native/tests/virtio-gpu.c native/virtio-gpu.c -o /tmp/native-gpu-test
+          /usr/bin/clang -g -O1 -fsanitize=address,undefined -I native native/tests/virtio-gpu.c native/virtio-gpu.c -o /tmp/native-gpu-test
           /tmp/native-gpu-test
           python3 native/tests/test_bridge.py
       - name: Test native memory import conversion
