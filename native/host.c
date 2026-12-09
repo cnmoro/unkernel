@@ -340,7 +340,7 @@ void w2c_unkernel_wasm_dump_stacktrace(struct w2c_unkernel *h, u64 p, u64 n) { i
 u32 w2c_unkernel_wasm_snapshot_point(struct w2c_unkernel *h, u32 result, u64 blocker, u64 map, u64 bits) { return (uint32_t)-38; }
 u32 w2c_unkernel_wasm_driver_block_info(struct w2c_unkernel *h, u32 dev, u64 info) {
     if (dev >= disk_count) return (uint32_t)-19;
-    put64(info, disks[dev].size); put32(info + 8, disks[dev].ro ? 1 : 2); put32(info + 12, 512); return 0;
+    put64(info, disks[dev].size); put32(info + 8, disks[dev].ro ? 1 : 6); put32(info + 12, 512); return 0;
 }
 u64 w2c_unkernel_wasm_driver_block_reap(struct w2c_unkernel *h) { return 0; }
 static u32 block_submit(u64 req) {
@@ -349,11 +349,16 @@ static u32 block_submit(u64 req) {
     if (dev >= disk_count) return (uint32_t)-19;
     struct disk *d = &disks[dev];
     if (op == 2) return d->ro || !native_disk_flush(d->fd) ? 0 : (uint32_t)-5;
-    if (op > 1) return (uint32_t)-95;
+    if (op != 0 && op != 1 && op != 3) return (uint32_t)-95;
     if (op && d->ro) return (uint32_t)-30;
     if (sector > UINT64_MAX / 512) return (uint32_t)-5;
     uint64_t offset = sector * 512, total = 0;
     if (offset > d->size || bytes > d->size - offset || count > 65536) return (uint32_t)-5;
+    if (op == 3) {
+        if (count || offset % 512 || bytes % 512) return (uint32_t)-5;
+        if (!native_disk_discard(d->fd, offset, bytes)) return 0;
+        return errno == ENOTSUP || errno == EOPNOTSUPP ? (uint32_t)-95 : (uint32_t)-5;
+    }
     mem(req + 32, (uint64_t)count * 16);
     for (uint32_t i = 0; i < count; i++) {
         uint64_t seg = req + 32 + i * 16ULL, p = get64(seg), len = get64(seg + 8);

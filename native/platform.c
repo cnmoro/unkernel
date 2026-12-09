@@ -93,6 +93,19 @@ static int sparse_handle(HANDLE h) {
     if (!DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &returned, NULL)) {errno = ENOTSUP; return -1;}
     return 0;
 }
+int native_disk_discard(int fd, uint64_t offset, uint64_t length) {
+    if (offset > INT64_MAX || length > INT64_MAX - offset) {errno = EINVAL; return -1;}
+    if (!length) return 0;
+    HANDLE h = (HANDLE)_get_osfhandle(fd);
+    if (sparse_handle(h)) return -1;
+    FILE_ZERO_DATA_INFORMATION range;
+    range.FileOffset.QuadPart = offset; range.BeyondFinalZero.QuadPart = offset + length;
+    DWORD returned;
+    if (DeviceIoControl(h, FSCTL_SET_ZERO_DATA, &range, sizeof(range), NULL, 0, &returned, NULL)) return 0;
+    DWORD error = GetLastError();
+    errno = error == ERROR_INVALID_FUNCTION || error == ERROR_NOT_SUPPORTED ? ENOTSUP : EIO;
+    return -1;
+}
 int native_sparse_file(const char *path) {
     wchar_t *p = wide(path); if (!p) return -1;
     HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL); free(p);
@@ -168,6 +181,18 @@ int native_disk_open(const char *path, int ro, uint64_t *size) {
 int64_t native_disk_read(int fd, void *buf, size_t len, uint64_t offset) { return pread(fd, buf, len, offset); }
 int64_t native_disk_write(int fd, const void *buf, size_t len, uint64_t offset) { return pwrite(fd, buf, len, offset); }
 int native_disk_flush(int fd) { return fsync(fd); }
+int native_disk_discard(int fd, uint64_t offset, uint64_t length) {
+    if (offset > INT64_MAX || length > INT64_MAX - offset) {errno = EINVAL; return -1;}
+    if (!length) return 0;
+#if defined(__linux__)
+    return fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, offset, length);
+#elif defined(__APPLE__)
+    fpunchhole_t range = {.fp_offset = offset, .fp_length = length};
+    return fcntl(fd, F_PUNCHHOLE, &range);
+#else
+    errno = ENOTSUP; return -1;
+#endif
+}
 FILE *native_initrd_open(const char *path) { return fopen(path, "rb"); }
 int native_disk_resize(int fd, uint64_t size) { return ftruncate(fd, size); }
 int native_sparse_file(const char *path) {return 0; /* POSIX files support holes through truncate/write. */}

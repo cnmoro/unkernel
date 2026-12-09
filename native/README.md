@@ -61,6 +61,17 @@ then the host flushes and closes its disks. Exit codes are 0 (poweroff), 2
 (restart), 124 (test timeout), 253 (panic), 254 (trap) and 255 (host failure).
 `--timeout SECONDS` forcibly stops a test; it is not a clean shutdown.
 
+Writable native disks support guest discard: Linux hole punching, Windows
+sparse-file zero ranges and macOS `F_PUNCHHOLE`. Ext4 enables discard when the
+host advertises it. On native Debian, `kw-native-trim.service` also runs TRIM at
+boot and clean shutdown; manual `sudo fstrim /data` is available. Reclamation
+preserves the disk's logical capacity and releases only blocks the guest marks
+unused. Unsupported host filesystems can reject TRIM without preventing shutdown.
+Linux tests verify reclaimed host space, surviving files and reboot, including
+shutdown with continuous discard disabled. Wine's zero-range implementation did
+not reclaim host allocation in this test; real Windows and macOS checks remain
+in the platform CI matrix.
+
 ## Optional native CPU JIT
 
 Fetch the checksum-pinned Wasmtime C API with `python3 native/wasmtime-deps.py
@@ -248,7 +259,18 @@ It does not simulate a host power failure or guarantee preservation of unsynced
 writes. The Tailscale test checks installation, `/dev/net/tun` and daemon startup;
 authenticated tailnet traffic requires a separate end-to-end check.
 
-On a headless Linux builder, run the desktop test under `xvfb-run -a`.
+`node native/tests/browser-import.ts` installs a local Debian package in the
+Wasm guest using the production browser folder store, compacts it, imports it
+and checks the package database, executable, files, permissions and symlink in
+the native guest. A Node filesystem adapter exercises the File System Access
+contract; this is not a browser picker/UI test. `BROWSER_KERNEL` selects the
+matching browser bundle. Hashes verify that importing and subsequent native
+writes leave the source folder unchanged.
+
+`node native/tests/discard.ts` checks physical allocation before/after guest
+TRIM, automatic shutdown reclamation and reboot with surviving data. It uses
+its own temporary disk. On a headless Linux builder, run the desktop test under
+`xvfb-run -a`.
 `native/tests/high-memory.sh` compiles a static PID 1 test, appends it to a
 matching initramfs and checks physical pages through pagemap. It defaults to
 an 8 GiB guest and a 5 GiB allocation. To exercise the former 16 GiB boundary:
@@ -268,7 +290,7 @@ configured size in `free` is not considered sufficient validation.
 | 2. Kernel boot and stackful task switching | Linux and Windows/Wine kwtest pass |
 | 3. More than 4 GiB RAM | Linux 32 GiB boot and 17 GiB allocation verified with UP interpreter and SMP JIT |
 | 4. Debian/systemd, then SMP | Linux 2/4-CPU kernel tests pass; 2-CPU systemd/network/desktop tests pass; Windows/Wine 2-CPU kernel tests pass; real Windows/Mac SMP pending |
-| 5. Persistent disk, import, growth | Importer tests and Linux forced-kill/reboot recovery pass |
+| 5. Persistent disk, import, growth | Wasm-to-native package/files/permissions import passes with original folder unchanged; Linux crash recovery, growth and automatic space reclamation pass |
 | 6. Local networking and mapped folders | HTTPS and folder tests pass; Tailscale installation/daemon startup pass on Linux; authenticated tailnet traffic pending |
 | 7. Native JIT | UP and SMP implemented; Linux 2/4-CPU and Windows/Wine 2-CPU kernel tests pass; 5 GiB allocation verified with shared JIT memory; tuning in progress |
 | 8. Desktop window | Terminal/graphical session, resize, sharing, reboot and 8→12 GiB growth pass on Linux |

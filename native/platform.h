@@ -19,6 +19,7 @@ int native_disk_open(const char *path, int ro, uint64_t *size);
 int64_t native_disk_read(int fd, void *buf, size_t len, uint64_t offset);
 int64_t native_disk_write(int fd, const void *buf, size_t len, uint64_t offset);
 int native_disk_flush(int fd);
+int native_disk_discard(int fd, uint64_t offset, uint64_t length);
 int native_disk_resize(int fd, uint64_t size);
 int native_sparse_file(const char *path);
 void native_disk_close(int fd);

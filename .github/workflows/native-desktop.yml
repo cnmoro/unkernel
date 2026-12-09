@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [feat/native-desktop]
-    paths: ['native/**', 'guest/base/pins.sh', '.github/workflows/native-desktop.yml']
+    paths: ['native/**', 'guest/base/**', '.github/workflows/native-desktop.yml']
 permissions:
   contents: read
 concurrency:
@@ -76,6 +76,8 @@ jobs:
           native/build.sh
           kernel/build.sh smp
           KW_NATIVE_SMP=1 KW_NATIVE_GENERATE_ONLY=1 native/build.sh
+      - name: Migrate installed packages from browser storage
+        run: node native/tests/browser-import.ts > browser-import.log 2>&1
       - name: Prepare platform inputs
         run: |
           mkdir -p native-input/assets native-input/installer-fixture
@@ -91,6 +93,13 @@ jobs:
           path: native-input
           compression-level: 1
           retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: native-source-logs
+          path: browser-import.log
+          if-no-files-found: ignore
+          retention-days: 14
   platforms:
     needs: sources
     strategy:
@@ -185,6 +194,7 @@ jobs:
           export NATIVE_TEMPLATE="$PWD/native-input/assets/kwdata.kwsparse.gz" PYTHON=python
           if [ '${{ matrix.platform }}' = win32 ]; then NATIVE_TEMPLATE=$(cygpath -m "$NATIVE_TEMPLATE"); fi
           node native/tests/crash-recovery.ts > crash-recovery.log 2>&1
+          node native/tests/discard.ts > discard.log 2>&1
       - name: Windows installer ownership test
         if: matrix.platform == 'win32'
         run: |
@@ -222,6 +232,7 @@ jobs:
             kwtest-smp.log
             integration-smp.log
             crash-recovery.log
+            discard.log
             desktop.log
             disk-runtime.log
             installer.log
