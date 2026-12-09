@@ -37,6 +37,7 @@ def build(package, output, makensis):
     script = f'''
 Unicode true
 Target x86-unicode
+SetCompressor /SOLID lzma
 !include "x64.nsh"
 Function .onInit
   ${{IfNot}} ${{RunningX64}}
@@ -49,7 +50,6 @@ OutFile {quoted(output)}
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\\Programs\\Unkernel Desktop"
 InstallDirRegKey HKCU "Software\\cnmoro\\Unkernel Desktop" "InstallDir"
-SetCompressor /SOLID lzma
 VIProductVersion "0.1.0.0"
 VIAddVersionKey "ProductName" "Unkernel Desktop"
 VIAddVersionKey "FileDescription" "Unkernel Desktop development installer"
