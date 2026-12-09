@@ -14,7 +14,8 @@ JIT, with up to 16 CPUs. Native builds declare a 256 GiB RAM ceiling; the UI
 reserves host RAM and limits the selection to the smaller of that ceiling and
 the machine's physical RAM minus 2 GiB. A 32 GiB guest has been tested with a
 17 GiB allocation, including physical pages above 16 GiB, in the UP interpreter
-and two-CPU JIT. Larger configurations are not yet validated.
+and two-CPU JIT. The Windows UP JIT also passed this allocation test under
+Wine. Larger configurations are not yet validated.
  The separate native Android ABI is not yet implemented.
 
 ## Build the runtime
@@ -231,7 +232,9 @@ A compile-only cross-build is available with `native/cmake/macos-zig.cmake`.
 It does not supply macOS libslirp dependencies and is not a usable networking
 release by itself. On a real Apple Silicon Mac, install CMake and libslirp, build
 against the generated C and pinned WABT source with the native Apple compiler,
-and package using `node native/desktop/package.mjs darwin arm64`.
+and package using `node native/desktop/package.mjs darwin arm64`. The package
+receives an ad-hoc signature for local development, preserving the separately
+signed native runtimes. This is not a Developer ID signature or notarization.
 Packaging must run on macOS: `macos-libraries.py` copies non-system dylibs,
 rewrites their loader paths and applies ad-hoc signatures with JIT entitlements.
 Real-Mac execution, Developer ID signing and notarization still need validation.
@@ -270,7 +273,9 @@ writes leave the source folder unchanged.
 `node native/tests/discard.ts` checks physical allocation before/after guest
 TRIM, automatic shutdown reclamation and reboot with surviving data. It uses
 its own temporary disk. On a headless Linux builder, run the desktop test under
-`xvfb-run -a`.
+`xvfb-run -a`. Set `NATIVE_DESKTOP_EXE` to the packaged app's executable to
+exercise its embedded resources rather than the development checkout. The
+platform CI uses that mode; the packaged Linux app passed the full lifecycle.
 `native/tests/high-memory.sh` compiles a static PID 1 test, appends it to a
 matching initramfs and checks physical pages through pagemap. It defaults to
 an 8 GiB guest and a 5 GiB allocation. To exercise the former 16 GiB boundary:

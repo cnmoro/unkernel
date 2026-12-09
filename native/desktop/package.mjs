@@ -71,6 +71,9 @@ try {
     const result = await packager({dir: app, name: 'Unkernel Desktop', platform, arch, electronVersion: pkg.devDependencies.electron,
         out: process.env.KW_NATIVE_PACKAGES ?? path.join(root, 'vendor/build/native/packages'), overwrite: false,
         tmpdir: path.join(stage, 'packager'), extraResource: [resources], asar: true, prune: false, executableName: 'unkernel-desktop',
+        ...(platform === 'darwin' ? {osxSign: {identity: '-', identityValidation: false, preAutoEntitlements: false, preEmbedProvisioningProfile: false, continueOnError: false,
+            // Native Mach-O files were already signed and checksummed above.
+            ignore: file => file.includes('/Contents/Resources/native/')}} : {}),
         ...(platform === 'win32' ? {win32metadata: {CompanyName: 'cnmoro', FileDescription: 'Unkernel native desktop'}} : {})});
     console.log(result.join('\n'));
 } finally {await fs.rm(stage, {recursive: true, force: true});}

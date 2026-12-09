@@ -6,14 +6,18 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 (async () => {
-    if (!process.env.KW_NATIVE_RESOURCES) throw new Error('Set KW_NATIVE_RESOURCES to the runtime assets directory');
+    if (!process.env.KW_NATIVE_RESOURCES && !process.env.NATIVE_DESKTOP_EXE) throw new Error('Set KW_NATIVE_RESOURCES to the runtime assets directory');
     const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'unkernel-desktop-'));
     const screenshots = process.env.NATIVE_SCREENSHOTS ?? folder;
     await fs.mkdir(screenshots, {recursive: true});
     let app;
     try {
         for (const reboot of [false, true]) {
-            app = await electron.launch({args: [__dirname], env: process.env});
+            const env = {...process.env};
+            if (process.env.NATIVE_DESKTOP_EXE) delete env.KW_NATIVE_RESOURCES;
+            app = await electron.launch(process.env.NATIVE_DESKTOP_EXE
+                ? {executablePath: process.env.NATIVE_DESKTOP_EXE, args: [], env}
+                : {args: [__dirname], env});
             await app.evaluate(({dialog}, folder) => { dialog.showOpenDialog = async () => ({canceled: false, filePaths: [folder]}); }, folder);
             await app.evaluate(({dialog}, file) => { dialog.showSaveDialog = async () => ({canceled: false, filePath: file}); }, path.join(folder, 'diagnostics.json'));
             const page = await app.firstWindow(); page.setDefaultTimeout(30000);

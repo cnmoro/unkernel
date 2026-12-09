@@ -200,22 +200,27 @@ jobs:
         run: |
           export NATIVE_INSTALLER="$(cygpath -m "$PWD/native-input/installer-fixture-Setup.exe")"
           python native/tests/installer.py > installer.log 2>&1
-      - name: Desktop lifecycle test
+      - name: Package and test the desktop app
         run: |
-          mkdir -p native-app-resources
-          cp native-input/assets/base.cpio native-input/assets/debian.erofs native-input/assets/kwdata.kwsparse.gz native-app-resources/
           suffix=''
           if [ '${{ matrix.platform }}' = win32 ]; then suffix=.exe; fi
-          cp "native-build/unkernel-native$suffix" native-app-resources/
-          cp "native-build-smp/unkernel-native$suffix" "native-app-resources/unkernel-native-smp$suffix"
-          case '${{ matrix.platform }}' in
-            linux) cp native-build/libwasmtime.so native-app-resources/ ;;
-            darwin) cp native-build/libwasmtime.dylib native-app-resources/; python3 native/desktop/macos-libraries.py native-app-resources ;;
-            win32) cp native-build/*.dll native-app-resources/ ;;
-          esac
-          export KW_NATIVE_RESOURCES="$PWD/native-app-resources" NATIVE_CPUS=2 NATIVE_SCREENSHOTS="$PWD/native-screenshots"
+          export KW_NATIVE_RUNTIME="$PWD/native-build/unkernel-native$suffix"
+          export KW_NATIVE_SMP_RUNTIME="$PWD/native-build-smp/unkernel-native$suffix"
+          export KW_NATIVE_ASSETS="$PWD/native-input/assets" KW_NATIVE_PACKAGES="$PWD/native-packages"
           if [ '${{ matrix.platform }}' = win32 ]; then
-            KW_NATIVE_RESOURCES=$(cygpath -m "$KW_NATIVE_RESOURCES"); NATIVE_SCREENSHOTS=$(cygpath -m "$NATIVE_SCREENSHOTS")
+            KW_NATIVE_RUNTIME=$(cygpath -m "$KW_NATIVE_RUNTIME"); KW_NATIVE_SMP_RUNTIME=$(cygpath -m "$KW_NATIVE_SMP_RUNTIME")
+            KW_NATIVE_ASSETS=$(cygpath -m "$KW_NATIVE_ASSETS"); KW_NATIVE_PACKAGES=$(cygpath -m "$KW_NATIVE_PACKAGES")
+          fi
+          node native/desktop/package.mjs '${{ matrix.platform }}' '${{ matrix.arch }}' > package.log 2>&1
+          app="$PWD/native-packages/Unkernel Desktop-${{ matrix.platform }}-${{ matrix.arch }}"
+          export NATIVE_DESKTOP_EXE="$app/unkernel-desktop$suffix"
+          if [ '${{ matrix.platform }}' = darwin ]; then
+            NATIVE_DESKTOP_EXE="$app/Unkernel Desktop.app/Contents/MacOS/unkernel-desktop"
+            codesign --verify --deep --strict "$app/Unkernel Desktop.app"
+          fi
+          export NATIVE_CPUS=2 NATIVE_SCREENSHOTS="$PWD/native-screenshots"
+          if [ '${{ matrix.platform }}' = win32 ]; then
+            NATIVE_DESKTOP_EXE=$(cygpath -m "$NATIVE_DESKTOP_EXE"); NATIVE_SCREENSHOTS=$(cygpath -m "$NATIVE_SCREENSHOTS")
           fi
           if [ '${{ matrix.platform }}' = linux ]; then
             xvfb-run -a node native/desktop/test.cjs > desktop.log 2>&1
@@ -234,6 +239,7 @@ jobs:
             crash-recovery.log
             discard.log
             desktop.log
+            package.log
             disk-runtime.log
             installer.log
             native-screenshots/
