@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 cnmoro
+import {macDevelopmentSigning} from '../desktop/macos-signing.mjs';
 import {packager} from '../desktop/node_modules/@electron/packager/dist/index.js';
 import {copyRuntimeDependencies} from '../desktop/runtime-deps.mjs';
 import * as fs from 'node:fs/promises';
@@ -64,8 +65,6 @@ try {
     async function checksum(directory) {for (const item of await fs.readdir(directory,{withFileTypes:true})) {const file=path.join(directory,item.name);if(item.isDirectory()) await checksum(file);else if(item.isFile()){const hash=createHash('sha256');for await(const chunk of createReadStream(file)) hash.update(chunk);sums.push(hash.digest('hex')+'  '+path.relative(resources,file).split(path.sep).join('/'));}}}
     await checksum(resources);await fs.writeFile(path.join(resources,'SHA256SUMS'),sums.join('\n')+'\n');
     const result=await packager({dir:app,name:'Unkernel Desktop',executableName:'unkernel-desktop',platform,arch,electronVersion:pkg.devDependencies.electron,asar:true,prune:false,extraResource:[resources],out:process.env.KW_NATIVE_PACKAGES??path.join(repo,'vendor/build/qemu/packages'),overwrite:false,
-        ...(platform==='darwin'?{osxSign:{identity:'-',identityValidation:false,
-            // Ad-hoc identities have no Team ID; keep hardened runtime but allow bundled libraries.
-            optionsForFile: () => ({hardenedRuntime: true, entitlements: ['com.apple.security.cs.allow-jit', 'com.apple.security.cs.disable-library-validation']}),preAutoEntitlements:false,preEmbedProvisioningProfile:false,continueOnError:false,ignore:file=>file.includes('/Contents/Resources/qemu/')}}:{})});
+        ...(platform==='darwin'?{osxSign:macDevelopmentSigning}:{})});
     console.log(result.join('\n'));
 } finally {await fs.rm(stage,{recursive:true,force:true});}

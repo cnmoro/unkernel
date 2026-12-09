@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 cnmoro
+import {macDevelopmentSigning} from './macos-signing.mjs';
 import {copyRuntimeDependencies} from './runtime-deps.mjs';
 import {packager} from '@electron/packager';
 import * as fs from 'node:fs/promises';
@@ -106,11 +107,7 @@ try {
     const result = await packager({dir: app, name: 'Unkernel Desktop', platform, arch, electronVersion: pkg.devDependencies.electron,
         out: process.env.KW_NATIVE_PACKAGES ?? path.join(root, 'vendor/build/native/packages'), overwrite: false,
         tmpdir: path.join(stage, 'packager'), extraResource: [resources], asar: true, prune: false, executableName: 'unkernel-desktop',
-        ...(platform === 'darwin' ? {osxSign: {identity: '-', identityValidation: false,
-            // Ad-hoc identities have no Team ID; keep hardened runtime but allow bundled libraries.
-            optionsForFile: () => ({hardenedRuntime: true, entitlements: ['com.apple.security.cs.allow-jit', 'com.apple.security.cs.disable-library-validation']}), preAutoEntitlements: false, preEmbedProvisioningProfile: false, continueOnError: false,
-            // Native Mach-O files were already signed and checksummed above.
-            ignore: file => file.includes('/Contents/Resources/native/')}} : {}),
+        ...(platform === 'darwin' ? {osxSign: macDevelopmentSigning} : {}),
         ...(platform === 'win32' ? {win32metadata: {CompanyName: 'cnmoro', FileDescription: 'Unkernel native desktop'}} : {})});
     console.log(result.join('\n'));
 } finally {await fs.rm(stage, {recursive: true, force: true});}
