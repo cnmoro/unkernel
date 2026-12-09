@@ -21,7 +21,7 @@ users do not install QEMU separately. Networking uses the host connection direct
 no Wisp server is needed. An unavailable hypervisor produces a boot
 error with setup instructions instead of starting a slower emulator. Windows x64
 uses an amd64 Debian image. The optional TAP Ethernet bridge still needs the
-separate driver/bridge setup documented in [the native guide](../README.md).
+separate driver/bridge setup documented in [the native guide](https://github.com/cnmoro/unkernel/blob/feat/native-desktop/native/README.md).
 
 ## macOS setup
 
@@ -108,6 +108,9 @@ bundled QEMU executable. Packaging must run on macOS. Keep upstream licenses and
 corresponding source information with distributions.
 
 ## Validation
+
+See [the recorded platform results and limits](https://github.com/cnmoro/unkernel/blob/feat/native-desktop/native/qemu/VALIDATION.md). Use Node.js 24
+or newer for these source-level checks. Prebuilt apps bundle their runtime.
 
 ```sh
 node --test native/qemu/tests/config.ts
