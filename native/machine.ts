@@ -102,7 +102,7 @@ export class NativeMachine {
         const address = vm.#server.address();
         if (!address || typeof address === 'string') throw new Error('Missing native bridge address');
         const cmdline = vm.#guest === 'android'
-            ? 'console=hvc0 rdinit=/init printk.devkmsg=on kwinput.touch=1 kw.smp=boot kw.growdata=1 -- androidboot.hardware=virtio androidboot.selinux=permissive androidboot.verifiedbootstate=orange androidboot.lcd_density=160 androidboot.hwui_renderer=skiagl androidboot.nobootanim=1'
+            ? 'console=hvc0 rdinit=/init printk.devkmsg=on kwinput.touch=1 kw.smp=boot kw.growdata=1 -- androidboot.kw_native=1 androidboot.hardware=virtio androidboot.selinux=permissive androidboot.verifiedbootstate=orange androidboot.lcd_density=160 androidboot.hwui_renderer=skiagl androidboot.nobootanim=1'
             : `console=hvc0 kw.growdata=1 kw.zram=${options.zramMiB ?? 'auto'}`;
         const args = ['--initrd', options.initrd, '--memory', String(options.memoryMiB ?? 2048), '--append', cmdline, '--bridge', String(address.port)];
         if (options.cpus !== undefined) args.push('--cpus', String(options.cpus));

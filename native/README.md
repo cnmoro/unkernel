@@ -71,8 +71,8 @@ preserves the disk's logical capacity and releases only blocks the guest marks
 unused. Unsupported host filesystems can reject TRIM without preventing shutdown.
 Linux tests verify reclaimed host space, surviving files and reboot, including
 shutdown with continuous discard disabled. Wine's zero-range implementation did
-not reclaim host allocation in this test; real Windows and macOS checks remain
-in the platform CI matrix.
+not reclaim host allocation in this test. The macOS ARM64 CI test passes; real
+Windows verification is still in progress.
 
 Native Debian's zram setup accepts capacities through 256 GiB. The CLI defaults
 to half the guest's usable RAM; `NativeMachine` accepts `zramMiB`, and the window
@@ -92,12 +92,16 @@ software-display kernel separately:
 android/build.sh kernel
 android/build.sh image
 native/android-kernel.sh
+native/android-base.sh
 KW_NATIVE_GUEST=android native/build.sh
 KW_NATIVE_GUEST=android KW_NATIVE_SMP=1 native/build.sh
 ```
 
 `native/android-kernel.sh` creates an isolated Linux worktree and allows the
 Android minigbm allocator's per-resource dumb-buffer ioctls on DRM render nodes.
+It also enables RGBA framebuffers backed by guest-memory virtio blobs. The host
+implements the standard blob scanout commands, including pixel format, stride
+and offsets, without advertising 3D or host-visible GPU memory.
 Without this compatibility change, SurfaceFlinger starts but buffer allocation
 fails with EACCES and the screen stays blank. The regression test fails on the
 original kernel and passes on the corrected two-CPU kernel. Browser kernel
@@ -111,7 +115,7 @@ configure their CMake build with the matching `WASMTIME_ROOT` as described below
 The window enables Android only when matching runtime assets are present:
 
 - `unkernel-native-android` (append `.exe` on Windows), optionally `unkernel-native-android-smp`;
-- `android-base.cpio`, copied from Android's `initramfs/base.cpio`;
+- `android-base.cpio`, copied from `vendor/build/native/android-base/base.cpio`;
 - `android.erofs`, copied from Android's `android/android.erofs`.
 
 Use the same native resource directory as Debian. The system selector keeps
@@ -126,6 +130,9 @@ currently Debian-only. Camera/microphone, USB and Bluetooth passthrough are abse
 Graphics use virtio-gpu 2D and Android software rendering, with no host GPU or
 VirGL acceleration advertised. First boot is slow. Full launcher/window/reboot
 acceptance remains under test; do not present this as a completed Android release.
+The native base sets `pm.dexopt.first-boot=skip` only on native Android boots to
+avoid verifying every bundled app before showing the interface. ART still verifies
+code when loaded and retains its background compiler. The browser base is preserved.
 The two-CPU kernel/JIT suite, shared-folder read/write, 2D queue bounds and PCM
 transport tests pass. The PCM test checks 48,000 stereo frames plus OSS drain
 padding; it does not prove sound from physical speakers. UP tests also wrote and
@@ -163,6 +170,14 @@ For packaging, additionally set `KW_NATIVE_ANDROID_RUNTIME`, optionally
 `KW_NATIVE_ANDROID_SMP_RUNTIME`, and `KW_NATIVE_ANDROID_ASSETS` (a directory with
 Android's `base.cpio` and `android.erofs`) when running `native/desktop/package.mjs`.
 Use executables built for the package's OS and architecture.
+Prepare that directory with the native base, rather than the browser base:
+
+```sh
+mkdir -p vendor/build/native/android-assets
+cp vendor/build/native/android-base/base.cpio vendor/build/native/android-assets/base.cpio
+cp vendor/android-build/android/android.erofs vendor/build/native/android-assets/android.erofs
+export KW_NATIVE_ANDROID_ASSETS="$PWD/vendor/build/native/android-assets"
+```
 
 Use `CC=clang KW_NATIVE_CFLAGS='-O2 -DNDEBUG' native/build.sh` for a fresh native
 build with Clang and lower optimization cost. CI uses this for its Linux test
@@ -248,8 +263,9 @@ The native runtime adds `kw.native=1` to the guest command line. A matching base
 image uses this to let Tailscale create its normal `tailscale0` TUN interface;
 the same image retains the existing userspace/SOCKS5 mode in browser guests.
 Install with the official script and authenticate with `sudo tailscale up`.
-Daemon startup and creation of the interface have been checked; authenticated
-peer traffic has not yet been validated in the native port.
+Two authenticated native guests exchanged HTTP over their TUN interfaces in
+the controlled tailnet test. That test used DERP; direct peer-to-peer UDP remains
+unverified.
 
 ## Import an existing browser disk
 

@@ -17,11 +17,12 @@ fi
 if [[ $(git -C "$base" rev-parse HEAD) != $(git -C "$source_dir" rev-parse HEAD) ]]; then
     echo 'Native Android source revision differs; select a fresh KW_NATIVE_ANDROID_SOURCE.' >&2; exit 1
 fi
-patch="$root/native/android/drm-software-render.patch"
+for patch in "$root/native/android/"*.patch; do
 if ! git -C "$source_dir" apply --reverse --check "$patch" 2>/dev/null; then
     git -C "$source_dir" apply --check "$patch"
     git -C "$source_dir" apply "$patch"
 fi
+done
 # Minigbm uses renderD128 even when virtio only offers 2D. The Android
 # kernel permits these per-resource operations on render nodes; upstream
 # Linux requires this compatibility patch. The browser kernel is untouched.

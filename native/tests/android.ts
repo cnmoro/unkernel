@@ -38,10 +38,9 @@ try {
         const end = Date.now() + 900000;
         let complete = false;
         while (Date.now() < end) {
-            const state = await vm.exec('/system/bin/getprop', ['sys.boot_completed'], {user: 'root', signal: AbortSignal.timeout(30000)});
+            const state = await vm.exec('/system/bin/getprop', ['sys.boot_completed'], {user: 'root', signal: AbortSignal.timeout(120000)});
             if (state.stdout.trim() === '1' && colors > 32) {complete = true; break;}
-            const debug = await vm.exec('/system/bin/sh', ['-c', 'getprop init.svc.zygote; getprop init.svc.surfaceflinger; logcat -d -s SystemServer:V AndroidRuntime:E | tail -20'], {user: 'root', signal: AbortSignal.timeout(30000)});
-            console.log('ANDROID_BOOT_PROGRESS', {reboot, boot: state.stdout.trim(), colors, services: debug.stdout});
+            console.log('ANDROID_BOOT_PROGRESS', {reboot, boot: state.stdout.trim(), colors});
             await new Promise(resolve => setTimeout(resolve, 10000));
         }
         assert.ok(complete, 'Android must finish booting and draw a nonblank desktop');

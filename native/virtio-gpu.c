@@ -16,7 +16,7 @@
 #define WIDTH 480
 #define HEIGHT 800
 struct backing { uint64_t address, start; uint32_t length; };
-struct resource { uint32_t id, format, width, height, count; uint64_t backing_size; struct backing *backing; uint8_t *pixels; };
+struct resource { uint32_t id, format, width, height, count, stride, offset; uint64_t backing_size, blob_size; struct backing *backing; uint8_t *pixels; };
 struct queue { uint32_t count; uint16_t last; uint64_t desc, avail, used; };
 static struct resource resources[MAX_RESOURCES], *scanout;
 static struct queue queues[2];
@@ -54,6 +54,13 @@ static int transfer(struct resource *r, uint32_t x, uint32_t y, uint32_t width, 
     }
     return 0;
 }
+static int blob_read(struct resource *r) {
+    if (!r->pixels) return 0;
+    for (uint32_t y = 0; y < r->height; y++)
+        if (read_backing(r, (uint64_t)r->offset + (uint64_t)y * r->stride,
+                         r->pixels + (size_t)y * r->width * 4, r->width * 4)) return -1;
+    return 0;
+}
 static uint32_t command(const uint8_t *p, uint32_t size, uint8_t *out) {
     memset(out, 0, 408); uint32_t code = 0x1100, length = 24;
     if (size < 24) {w32(out, 0x1205); return length;}
@@ -72,10 +79,49 @@ static uint32_t command(const uint8_t *p, uint32_t size, uint8_t *out) {
         if (!r) {code = 0x1201; break;}
         *r = (struct resource){.id = id, .format = format, .width = width, .height = height}; break;
     }
+    case 0x10c: { // RESOURCE_CREATE_BLOB: guest-backed, no host GPU memory
+        NEED(56); uint32_t count = r32(p + 36); uint64_t bytes = r64(p + 48);
+        if (!id || r) {code = 0x1203; break;}
+        if (r32(p + 28) != 1 || (r32(p + 32) & ~3u) || !bytes || bytes > MAX_BYTES ||
+            !count || count > 4096 || count > (size - 56) / 16) {code = 0x1205; break;}
+        for (unsigned i = 0; i < MAX_RESOURCES; i++) if (!resources[i].id) {r = &resources[i]; break;}
+        if (!r) {code = 0x1201; break;}
+        struct backing *blocks = calloc(count, sizeof(*blocks));
+        if (!blocks) {code = 0x1201; break;}
+        uint64_t total = 0;
+        for (uint32_t i = 0; i < count; i++) {
+            uint64_t address = r64(p + 56 + i * 16); uint32_t n = r32(p + 64 + i * 16);
+            if (!native_guest_range(address, n) || total > UINT64_MAX - n) {free(blocks); code = 0x1205; goto done;}
+            blocks[i] = (struct backing){address, total, n}; total += n;
+        }
+        if (total < bytes) {free(blocks); code = 0x1205; break;}
+        *r = (struct resource){.id = id, .count = count, .backing = blocks, .backing_size = total, .blob_size = bytes}; break;
+    }
+    case 0x10d: { // SET_SCANOUT_BLOB carries the actual framebuffer format/stride
+        NEED(96); uint32_t x = r32(p + 24), y = r32(p + 28), width = r32(p + 32), height = r32(p + 36);
+        if (r32(p + 40)) {code = 0x1202; break;}
+        id = r32(p + 44);
+        if (!id || !width || !height) {scanout = NULL; dirty = 1; break;}
+        r = find(id); RESOURCE();
+        uint32_t fw = r32(p + 48), fh = r32(p + 52), format = r32(p + 56), stride = r32(p + 64), offset = r32(p + 80);
+        if (!r->blob_size || !fw || !fh || fw > 2048 || fh > 2048 || width > 1280 || height > 1280 ||
+            x > fw || width > fw - x || y > fh || height > fh - y || stride < fw * 4 ||
+            !(format == 1 || format == 2 || format == 67 || format == 134) ||
+            r32(p + 68) || r32(p + 72) || r32(p + 76) || r32(p + 84) || r32(p + 88) || r32(p + 92) ||
+            (uint64_t)offset + (uint64_t)(fh - 1) * stride + fw * 4 > r->blob_size) {code = 0x1205; break;}
+        uint32_t bytes = fw * fh * 4, previous = r->pixels ? r->width * r->height * 4 : 0;
+        uint8_t *pixels;
+        if (bytes > MAX_BYTES - allocated + previous || !(pixels = malloc(bytes))) {code = 0x1201; break;}
+        struct resource next = *r;
+        next.width = fw; next.height = fh; next.format = format; next.stride = stride; next.offset = offset; next.pixels = pixels;
+        if (blob_read(&next)) {free(pixels); code = 0x1205; break;}
+        free(r->pixels); allocated = allocated - previous + bytes; *r = next;
+        scanout = r; sx = x; sy = y; sw = width; sh = height; dirty = 1; break;
+    }
     case 0x102: NEED(32); RESOURCE(); release(r); break;
     case 0x106: { // RESOURCE_ATTACH_BACKING
         NEED(32); RESOURCE(); uint32_t count = r32(p + 28);
-        if (count > (size - 32) / 16) {code = 0x1205; break;}
+        if (count > 4096 || count > (size - 32) / 16) {code = 0x1205; break;}
         struct backing *blocks = calloc(count ? count : 1, sizeof(*blocks));
         if (!blocks) {code = 0x1201; break;}
         uint64_t total = 0;
@@ -104,10 +150,15 @@ static uint32_t command(const uint8_t *p, uint32_t size, uint8_t *out) {
     }
     case 0x105: // TRANSFER_TO_HOST_2D
         NEED(56); r = find(r32(p + 48)); RESOURCE();
+        // Linux also sends this for dumb buffers allocated as guest blobs.
+        // Their pixels are already in shared guest pages; FLUSH reads them.
+        if (r->blob_size) {if (r64(p + 40) > r->blob_size) code = 0x1205; break;}
         if (transfer(r, r32(p + 24), r32(p + 28), r32(p + 32), r32(p + 36), r64(p + 40))) code = 0x1205;
         break;
     case 0x104: // RESOURCE_FLUSH
-        NEED(48); r = find(r32(p + 40)); RESOURCE(); if (scanout == r) dirty = 1; break;
+        NEED(48); r = find(r32(p + 40)); RESOURCE();
+        if (r->blob_size && blob_read(r)) {code = 0x1205; break;}
+        if (scanout == r) dirty = 1; break;
     default: code = 0x1205; break;
     }
 done:
@@ -176,8 +227,8 @@ void native_gpu_poll(void) {
     if (!bridge_frame(frame, width, height, ++sequence)) {dirty = 0; last_frame = native_clock(0);}
 }
 uint32_t w2c_unkernel_wasm_driver_virtio_init(struct w2c_unkernel *h, uint32_t dev) {return dev ? 0 : 16;}
-uint64_t w2c_unkernel_wasm_driver_virtio_features(struct w2c_unkernel *h, uint32_t dev) {return dev ? 0 : UINT64_C(1) << 32;}
-uint32_t w2c_unkernel_wasm_driver_virtio_set_features(struct w2c_unkernel *h, uint32_t dev, uint64_t f) {return dev ? (uint32_t)-19 : f & ~(UINT64_C(1) << 32) ? (uint32_t)-22 : 0;}
+uint64_t w2c_unkernel_wasm_driver_virtio_features(struct w2c_unkernel *h, uint32_t dev) {return dev ? 0 : (UINT64_C(1) << 32) | (UINT64_C(1) << 3);}
+uint32_t w2c_unkernel_wasm_driver_virtio_set_features(struct w2c_unkernel *h, uint32_t dev, uint64_t f) {return dev ? (uint32_t)-19 : f & ~((UINT64_C(1) << 32) | (UINT64_C(1) << 3)) ? (uint32_t)-22 : 0;}
 void w2c_unkernel_wasm_driver_virtio_config(struct w2c_unkernel *h, uint32_t dev, uint32_t offset, uint64_t buffer, uint32_t size, uint32_t write) {
     if (dev || write) return; void *out = native_guest_range(buffer, size); if (!out) return;
     memset(out, 0, size); uint8_t config[16] = {0}; w32(config + 8, 1);
