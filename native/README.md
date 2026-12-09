@@ -382,7 +382,12 @@ NATIVE_NETWORK_INSTALL=1 node native/tests/tailscale.ts
 ```
 
 The crash test uses its own temporary disk, confirms an initial write, kills the
-host during subsequent writes and checks recovery of a previously synced marker.
+host during subsequent writes with a shared folder mounted, and checks recovery
+of a previously synced marker. On Linux, `native/tests/resource-limits.py` uses
+per-process limits to force guest-memory allocation and disk-growth failures,
+checks existing bytes remain intact, and confirms disk locks are released. This
+is controlled failure injection, not a test of exhausting the host filesystem or
+physical RAM; those conditions and physical sleep/wake remain release checks.
 It does not simulate a host power failure or guarantee preservation of unsynced
 writes. The Tailscale test checks installation, `/dev/net/tun` and daemon startup;
 authenticated peer traffic has also passed the separate `tailnet.ts` test:

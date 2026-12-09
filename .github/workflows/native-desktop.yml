@@ -198,6 +198,7 @@ jobs:
             NATIVE_INITRD=$(cygpath -m "$NATIVE_INITRD"); NATIVE_DISTRO=$(cygpath -m "$NATIVE_DISTRO")
           fi
           python native/tests/disk-runtime.py > disk-runtime.log 2>&1
+          if [ '${{ matrix.platform }}' = linux ]; then python native/tests/resource-limits.py > resource-limits.log 2>&1; fi
           node native/tests/integration.ts > integration.log 2>&1
           smp="$PWD/native-build-smp/unkernel-native"
           if [ '${{ matrix.platform }}' = win32 ]; then smp="$(cygpath -m "$smp.exe")"; fi
@@ -269,6 +270,7 @@ jobs:
             desktop.log
             package.log
             disk-runtime.log
+            resource-limits.log
             installer.log
             native-screenshots/
           retention-days: 14
