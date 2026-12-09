@@ -402,6 +402,9 @@ node native/tests/crash-recovery.ts
 NATIVE_NETWORK_INSTALL=1 node native/tests/tailscale.ts
 ```
 
+Measured display results and the comparison methodology are in
+[PERFORMANCE.md](PERFORMANCE.md).
+
 The native display regression moves an X11 child window 60 times over a textured
 background, checks the exposed pixels against the source image, reconnects VNC,
 and repeats. It exercises the packaged encoding negotiation as well as repainting:
