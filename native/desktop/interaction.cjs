@@ -63,7 +63,7 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
             await new Promise(r => setTimeout(r, 100));
         }
         await new Promise(r => setTimeout(r, 1000));
-        const reference = PNG.sync.read(await page.screenshot({scale: 'css'}));
+        const reference = PNG.sync.read(await page.screenshot({scale: 'css', path: path.join(process.env.NATIVE_SCREENSHOTS ?? os.tmpdir(), 'interaction-background.png')}));
         await fs.writeFile(path.join(folder, 'show-window'), '');
         let initial = await state();
         assert.equal(initial.desktopManager, process.env.INTERACTION_FULL_DESKTOP === '1', 'Verify the actual background mode before measuring dragging');
@@ -118,6 +118,7 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
             assert.equal(await app.evaluate(({clipboard}) => clipboard.readText()), 'disabled host clipboard');
             await page.locator('#clipboard').check(); console.log('CLIPBOARD_DISABLE_PASS');
         }
+        await page.screenshot({path: path.join(process.env.NATIVE_SCREENSHOTS ?? os.tmpdir(), 'interaction-before-drag.png'), scale: 'css'});
         initial = await state();
         const bounds = await canvas.boundingBox();
         const titleX = bounds.x + initial.client.x + initial.client.width / 2;
@@ -146,6 +147,7 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
             if (clean) break;
             await new Promise(r => setTimeout(r, 16));
         }
+        if (!clean) console.error('DRAG_GEOMETRY', JSON.stringify({region, bounds, initial, final: await state(), referenceSize: [reference.width, reference.height]}));
         assert.ok(clean, 'Exposed desktop pixels must match the pre-window background');
         const cleared = Date.now();
         const final = await state(s => s.frame.x > initial.frame.x + 200);

@@ -128,3 +128,14 @@ The `QEMU desktop` GitHub workflow builds both image architectures, bundles and
 signs the Mac runtime, creates Windows Setup and macOS DMG artifacts, and records
 a hardware accelerator probe separately from guest and UI tests. Hosted runners
 that lack nested virtualization explicitly use TCG for functional tests only.
+
+### macOS development signing
+
+Mac packages are ad-hoc signed. Electron and its helpers explicitly enable JIT
+and disable library validation within the app, because ad-hoc identities have no
+Apple Team ID. Hardened runtime remains enabled. QEMU is signed separately with
+its hypervisor entitlement; do not replace this with a recursive re-sign that
+strips that entitlement. Public releases require Developer ID signing and
+notarization. CI checks an actual installation from the DMG and a normal
+LaunchServices launch in addition to signature verification and debugger-assisted
+UI tests.

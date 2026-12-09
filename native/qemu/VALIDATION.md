@@ -7,7 +7,7 @@ A successful TCG test does not establish hardware-accelerated performance.
 | Target | Execution | Result |
 | --- | --- | --- |
 | Windows x64 | Real WHPX on the hosted Windows runner | Guest, desktop, clipboard, isolated TAP and final installer tests passed. |
-| macOS ARM64 | Explicit TCG on the hosted Apple Silicon runner | Guest, desktop, clipboard, bundled dependencies, signing and DMG generation passed. |
+| macOS ARM64 | Explicit TCG on the hosted Apple Silicon runner | Guest, desktop, clipboard and bundled dependencies passed under the test launcher; normal installed launch failed on a physical Mac (see below). |
 | Linux development host | Explicit TCG, amd64 and arm64 guests | Two-boot guest integration passed for both architectures. |
 
 The Mac runner returned `HV_UNSUPPORTED` for its hardware probe. The app still
@@ -46,10 +46,27 @@ uninstallation. The installer uses an NSIS x86 bootstrap with an explicit
 
 ## Build provenance
 
-- macOS: application commit `4926abf`, [successful Mac job](https://github.com/cnmoro/unkernel/actions/runs/48328372697/job/148390050553).
+- Original macOS build (superseded due to the launch regression): application commit `4926abf`, [Mac test job](https://github.com/cnmoro/unkernel/actions/runs/48328372697/job/148390050553).
 - Windows: application/installer commit `b8fb1db`, [Windows validation job](https://github.com/cnmoro/unkernel/actions/runs/48331782324/job/148402245484).
 
-Changes after the Mac build affect only the Windows installer, its registry test,
-workflow dispatch/cache configuration, and documentation. The Mac application source is the
-same. Development binaries are unsigned on Windows and ad-hoc signed on macOS;
+Development binaries are unsigned on Windows and ad-hoc signed on macOS;
 public macOS releases still require Developer ID signing and notarization.
+
+## macOS launch regression
+
+The original DMG failed before JavaScript startup on a physical M4 with macOS
+26.6.2: dyld rejected Electron Framework because the ad-hoc application and its
+libraries had no matching Team ID. Static `codesign --verify` and the debugger-
+assisted Electron tests had not caught this normal-launch failure.
+
+The development packagers now explicitly grant `allow-jit` and
+`disable-library-validation` to Electron and its helpers while retaining hardened
+runtime. This is scoped to these ad-hoc development applications, not a change to
+macOS security settings. QEMU retains its separately signed hypervisor entitlement.
+See [Apple's library validation entitlement documentation](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation).
+
+The Mac CI runner now uses macOS 26. A new post-DMG test installs into
+`/Applications`, verifies the signed executable/helper entitlements and QEMU's
+hypervisor entitlement, launches via LaunchServices with no debugger, and requires
+an on-screen window and a surviving process. This supplements the guest and
+interaction tests. Developer ID signing and notarization remain release work.
