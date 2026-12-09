@@ -2,6 +2,9 @@
 name: QEMU desktop
 on:
   workflow_dispatch:
+  push:
+    branches: [feat/native-desktop]
+    paths: ['native/qemu/**', 'native/desktop/qemu/**', '.github/workflows/qemu-desktop.yml']
 permissions:
   contents: read
 jobs:
