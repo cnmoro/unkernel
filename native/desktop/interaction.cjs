@@ -63,12 +63,33 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
             await new Promise(r => setTimeout(r, 100));
         }
         await new Promise(r => setTimeout(r, 1000));
-        const reference = PNG.sync.read(await page.screenshot({scale: 'css', path: path.join(process.env.NATIVE_SCREENSHOTS ?? os.tmpdir(), 'interaction-background.png')}));
+        const canvas = page.locator('#desktop canvas');
+        // The pinned QEMU image has a black XFCE wallpaper. Selection ownership
+        // and XSync in the probe do not mean VNC has delivered its paint yet.
+        // macOS 26 TCG can still show the blue initial framebuffer at this point.
+        // Wait for the actual wallpaper in the future exposed region; do not
+        // weaken the post-drag comparison or its 1500 ms repaint limit.
+        let reference;
+        const paintDeadline = Date.now() + 60000;
+        while (true) {
+            reference = PNG.sync.read(await page.screenshot({scale: 'css'}));
+            if (!qemu) break;
+            const bounds = await canvas.boundingBox();
+            const left = Math.round(bounds.x + 125), top = Math.round(bounds.y + 160);
+            let painted = true;
+            for (let y = top; y < top + 120 && painted; y++) for (let x = left; x < left + 180 && painted; x++) {
+                const offset = (y * reference.width + x) * 4;
+                if (reference.data[offset] !== 0 || reference.data[offset + 1] !== 0 || reference.data[offset + 2] !== 0) painted = false;
+            }
+            if (painted) break;
+            assert.ok(Date.now() < paintDeadline, 'The pinned guest black wallpaper must arrive before the reference capture');
+            await new Promise(r => setTimeout(r, 100));
+        }
+        await fs.writeFile(path.join(process.env.NATIVE_SCREENSHOTS ?? os.tmpdir(), 'interaction-background.png'), PNG.sync.write(reference));
         await fs.writeFile(path.join(folder, 'show-window'), '');
         let initial = await state();
         assert.equal(initial.desktopManager, process.env.INTERACTION_FULL_DESKTOP === '1', 'Verify the actual background mode before measuring dragging');
         console.log('INTERACTION_CONFIG', JSON.stringify({cpus: await page.locator('#cpus').inputValue(), memoryMiB: await page.locator('#memory').inputValue(), outlines: process.env.INTERACTION_OUTLINES === '1', compositor: initial.compositor, desktopManager: initial.desktopManager, frame: initial.frame, client: initial.client}));
-        const canvas = page.locator('#desktop canvas');
         async function focusEntry() {
             const current = await state(); const bounds = await canvas.boundingBox();
             await page.mouse.click(bounds.x + current.client.x + current.entry.x + 30, bounds.y + current.client.y + current.entry.y + current.entry.height / 2);

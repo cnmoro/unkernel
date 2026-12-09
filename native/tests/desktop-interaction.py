@@ -75,7 +75,7 @@ for client in property_values(root, b'_NET_CLIENT_LIST'):
         bind(x, 'XIconifyWindow', integer, [ptr, ulong, integer])(display, client, 0)
 sync(display, 0)
 (folder / 'background-ready').touch()
-deadline = time.monotonic() + 30
+deadline = time.monotonic() + 90
 while not (folder / 'show-window').exists():
     if time.monotonic() > deadline: raise RuntimeError('Reference screenshot handshake timed out')
     time.sleep(.05)

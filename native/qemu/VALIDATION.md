@@ -70,3 +70,13 @@ The Mac CI runner now uses macOS 26. A new post-DMG test installs into
 hypervisor entitlement, launches via LaunchServices with no debugger, and requires
 an on-screen window and a surviving process. This supplements the guest and
 interaction tests. Developer ID signing and notarization remain release work.
+
+The installed-DMG LaunchServices check passed on macOS 26.7.2 for application
+commit `54dff84` in run `48377065127`. Both initial macOS 26 runs also passed guest
+integration, two-boot desktop/fullscreen checks, and bidirectional clipboard.
+Their drag comparison exposed a test synchronization bug: the reference image
+still showed the blue initial framebuffer, whereas the final exposed area was
+clean black wallpaper. Saved before/after screenshots confirmed this. The test
+now waits for the pinned image's black wallpaper to reach the VNC client before
+capturing the reference; the exact post-drag comparison and 1500 ms repaint limit
+remain unchanged.
