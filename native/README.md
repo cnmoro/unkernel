@@ -130,6 +130,9 @@ The two-CPU kernel/JIT suite, shared-folder read/write, 2D queue bounds and PCM
 transport tests pass. The PCM test checks 48,000 stereo frames plus OSS drain
 padding; it does not prove sound from physical speakers. UP tests also wrote and
 verified 5 GiB in an 8 GiB guest, including pages above 4 GiB.
+Keyboard press/release and touchscreen coordinates/press/release also pass an
+end-to-end test reading the guest's evdev devices. The Windows Android SMP/JIT
+kernel passes its kernel suite under Wine.
 
 For Android SMP kernel tests, add `kw.smp=boot`; otherwise that kernel defers
 secondary CPUs until an idle period and a short test can finish on one CPU.
@@ -142,6 +145,10 @@ native/tests/android-drm.sh
 
 NATIVE_EXE="$PWD/vendor/build/native/host-android/unkernel-native-android" \
 NATIVE_INITRD="$PWD/vendor/android-build/initramfs/base.cpio" node native/tests/audio.ts
+
+NATIVE_EXE="$PWD/vendor/build/native/host-android-smp/unkernel-native-android" \
+NATIVE_CPUS=2 NATIVE_INITRD="$PWD/vendor/android-build/initramfs/base.cpio" \
+node native/tests/input.ts
 
 NATIVE_EXE="$PWD/vendor/build/native/host-android-smp/unkernel-native-android" \
 NATIVE_CPUS=2 node native/tests/android.ts
@@ -331,6 +338,11 @@ runs retain the tested application archive for 14 days. Developer ID signing and
 notarization still require release credentials; the ad-hoc build is for development.
 
 ## Checks and current limits
+
+`native/tests/resume.ts` pauses a disposable native VM process for three seconds
+and checks its pending guest timer, persistent file and a new HTTPS connection
+after resuming. It passes on Linux and runs in the platform CI matrix. This is
+a process-pause simulation, not a physical laptop sleep/wake test.
 
 ```sh
 node --test native/tests/import-folder.ts

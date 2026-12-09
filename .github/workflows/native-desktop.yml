@@ -209,6 +209,7 @@ jobs:
           export NATIVE_TEMPLATE="$PWD/native-input/assets/kwdata.kwsparse.gz" PYTHON=python
           if [ '${{ matrix.platform }}' = win32 ]; then NATIVE_TEMPLATE=$(cygpath -m "$NATIVE_TEMPLATE"); fi
           node native/tests/crash-recovery.ts > crash-recovery.log 2>&1
+          node native/tests/resume.ts > resume.log 2>&1
           node native/tests/discard.ts > discard.log 2>&1
           NATIVE_TEST_MEMORY=2048 node native/tests/zram.ts > zram.log 2>&1
       - name: Windows installer ownership test
@@ -262,6 +263,7 @@ jobs:
             kwtest-smp.log
             integration-smp.log
             crash-recovery.log
+            resume.log
             discard.log
             zram.log
             desktop.log
