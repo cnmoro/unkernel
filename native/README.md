@@ -138,6 +138,10 @@ acceptance remains under test; do not present this as a completed Android releas
 The native base sets `pm.dexopt.first-boot=skip` only on native Android boots to
 avoid verifying every bundled app before showing the interface. ART still verifies
 code when loaded and retains its background compiler. The browser base is preserved.
+It also overlays the pinned SwiftShader driver with shader optimization disabled
+to shorten first draws under CPU emulation. The driver SHA-256 is checked before
+patching; unknown versions stop the build. See [native display changes](android/README.md)
+for the equivalent source patch, evidence and image/tool path overrides.
 The two-CPU kernel/JIT suite, shared-folder read/write, 2D queue bounds and PCM
 transport tests pass. The PCM test checks 48,000 stereo frames plus OSS drain
 padding; it does not prove sound from physical speakers. UP tests also wrote and

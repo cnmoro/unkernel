@@ -12,6 +12,10 @@ fi
 temp=$(mktemp -d "$(dirname "$out")/.android-base.XXXXXX")
 trap 'rm -rf "$temp"' EXIT
 cp -R "$root/native/android/rootfs" "$temp/root"
+image=${KW_NATIVE_ANDROID_DISTRO:-"${KW_ANDROID_BUILD:-$root/vendor/android-build}/android/android.erofs"}
+erofs=${KW_NATIVE_EROFS_FSCK:-"${KW_ANDROID_SOURCE:-$root/vendor/android-src}/vendor/toolchain/erofs-utils/bin/fsck.erofs"}
+"$erofs" --extract="$temp/vulkan.pastel.so" --path=/vendor/lib64/hw/vulkan.pastel.so --no-preserve-owner "$image" >/dev/null
+python3 "$root/native/android/patch-swiftshader.py" "$temp/vulkan.pastel.so" "$temp/root/kw/layer/vendor/lib64/hw/vulkan.pastel.so"
 # Android init rejects group/world-writable configuration files. Do not inherit
 # a developer's permissive umask into the root-owned initramfs overlay.
 chmod -R go-w "$temp/root"

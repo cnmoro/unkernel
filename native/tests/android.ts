@@ -12,7 +12,7 @@ const dir = await mkdtemp(join(tmpdir(), 'native-android-acceptance-'));
 const data = join(dir, 'android.img');
 const options = {
     executable: process.env.NATIVE_EXE ?? join(root, 'vendor/build/native/host-android/unkernel-native-android'),
-    initrd: process.env.NATIVE_INITRD ?? join(root, 'vendor/android-build/initramfs/base.cpio'),
+    initrd: process.env.NATIVE_INITRD ?? join(root, 'vendor/build/native/android-base/base.cpio'),
     distro: process.env.NATIVE_DISTRO ?? join(root, 'vendor/android-build/android/android.erofs'),
     guest: 'android' as const, data, memoryMiB: 8192, cpus: Number(process.env.NATIVE_CPUS ?? 1), jit: process.env.NATIVE_JIT === '1', timeout: 1800,
     onConsole: (text: string) => process.stdout.write(text), onLog: (text: string) => process.stderr.write(text),

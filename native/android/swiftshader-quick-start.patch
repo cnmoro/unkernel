@@ -1,0 +1,11 @@
+--- a/src/Reactor/Pragma.cpp
++++ b/src/Reactor/Pragma.cpp
+@@ -115,7 +115,7 @@ int getPragmaState(IntegerPragmaOption option)
+ 	switch(option)
+ 	{
+ 	case OptimizationLevel:
+-		return state.optimizationLevel;
++		return 0;  // Native ARM64 emulation: avoid long first-draw LLVM passes.
+ 	default:
+ 		UNSUPPORTED("Unknown integer pragma option %d", int(option));
+ 		return 0;
