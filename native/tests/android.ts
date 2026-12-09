@@ -38,8 +38,8 @@ try {
         const end = Date.now() + 900000;
         let complete = false;
         while (Date.now() < end) {
-            const state = await vm.exec('/system/bin/sh', ['-c', 'getprop sys.boot_completed; dumpsys activity activities | grep -E "(topResumedActivity|mResumedActivity)"'], {user: 'root', signal: AbortSignal.timeout(120000)});
-            if (state.stdout.startsWith('1\n') && /ResumedActivity.*com\.android\.launcher3/.test(state.stdout) && colors > 32) {complete = true; break;}
+            const state = await vm.exec('/system/bin/sh', ['-c', 'getprop sys.boot_completed; dumpsys activity activities | grep -E "(topResumedActivity|mResumedActivity)"; logcat -d -s ActivityTaskManager:I | grep "Displayed com.android.launcher3/"'], {user: 'root', signal: AbortSignal.timeout(120000)});
+            if (state.stdout.startsWith('1\n') && /ResumedActivity.*com\.android\.launcher3/.test(state.stdout) && /Displayed com\.android\.launcher3\//.test(state.stdout) && colors > 32) {complete = true; break;}
             console.log('ANDROID_BOOT_PROGRESS', {reboot, boot: state.stdout.trim(), colors});
             await new Promise(resolve => setTimeout(resolve, 10000));
         }

@@ -47,10 +47,10 @@ const os = require('node:os');
             const end = Date.now() + timeout;
             while (Date.now() < end) {
                 await fs.rm(activityFile, {force: true});
-                await page.evaluate(() => window.nativeLinux.write('dumpsys activity activities | grep -E "(topResumedActivity|mResumedActivity)" > /mnt/folder1/activity.txt\r'));
+                await page.evaluate(() => window.nativeLinux.write('(dumpsys activity activities | grep -E "(topResumedActivity|mResumedActivity)"; logcat -d -s ActivityTaskManager:I | grep "Displayed com.android.launcher3/") > /mnt/folder1/activity.txt\r'));
                 await new Promise(resolve => setTimeout(resolve, 10000));
                 const state = await fs.readFile(activityFile, 'utf8').catch(() => '');
-                if (state.includes(packageName)) return;
+                if (state.split('\n').some(line => line.includes('ResumedActivity') && line.includes(packageName)) && (packageName !== 'com.android.launcher3' || state.includes('Displayed com.android.launcher3/'))) return;
             }
             throw new Error(`Android did not resume ${packageName}`);
         }
