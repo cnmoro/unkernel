@@ -36,7 +36,14 @@ def build(package, output, makensis):
     removals += '\n' + '\n'.join('  RMDir "$INSTDIR\\' + d.replace('$', '$$') + '"' for d in sorted(directories, key=lambda d: d.count('\\'), reverse=True))
     script = f'''
 Unicode true
-Target amd64-unicode
+Target x86-unicode
+!include "x64.nsh"
+Function .onInit
+  ${{IfNot}} ${{RunningX64}}
+    MessageBox MB_ICONSTOP "Unkernel Desktop requires 64-bit Windows."
+    Abort
+  ${{EndIf}}
+FunctionEnd
 Name "Unkernel Desktop (development)"
 OutFile {quoted(output)}
 RequestExecutionLevel user

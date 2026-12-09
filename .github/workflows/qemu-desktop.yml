@@ -2,6 +2,12 @@
 name: QEMU desktop
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Desktop target to package and validate'
+        type: choice
+        options: [both, windows, macos]
+        default: both
   push:
     branches: [feat/native-desktop]
     paths: ['native/qemu/**', 'native/desktop/qemu/**', '.github/workflows/qemu-desktop.yml']
@@ -52,15 +58,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-2025
-            platform: win32
-            arch: x64
-            guest: amd64
-          - os: macos-15
-            platform: darwin
-            arch: arm64
-            guest: arm64
+        include: ${{ fromJSON(inputs.target == 'windows' && '[{"os":"windows-2025","platform":"win32","arch":"x64","guest":"amd64"}]' || inputs.target == 'macos' && '[{"os":"macos-15","platform":"darwin","arch":"arm64","guest":"arm64"}]' || '[{"os":"windows-2025","platform":"win32","arch":"x64","guest":"amd64"},{"os":"macos-15","platform":"darwin","arch":"arm64","guest":"arm64"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     defaults:
@@ -97,6 +95,11 @@ jobs:
             brew install qemu
             echo "KW_QEMU_RUNTIME=$(brew --prefix qemu)" >> "$GITHUB_ENV"
           fi
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: matrix.platform == 'win32'
+        with:
+          path: qemu-runtime/qemu-installer.exe
+          key: qemu-windows-${{ hashFiles('native/qemu/windows-runtime.py') }}
       - name: Package complete application
         run: |
           export KW_QEMU_IMAGE="$PWD/qemu-image/debian.qcow2" KW_NATIVE_PACKAGES="$PWD/qemu-packages"
