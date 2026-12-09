@@ -20,7 +20,7 @@ import type {VsockConnection} from '../../../js/core/vsock.ts';
 const run = promisify(execFile);
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 interface Identity {schema: 1; arch: string; id: string; mac: string; privateKey: string; publicKey: string; hostPrivate: string; hostPublic: string;}
-export interface QemuOptions {resources: string; storage?: string; memoryMiB: number; cpus: number; diskGiB: number; zramMiB: number; tap?: string; onLog?: (text: string) => void; testTcg?: boolean;}
+export interface QemuOptions {resources: string; storage?: string; memoryMiB: number; cpus: number; diskGiB: number; zramMiB: number; tap?: string; macBridgeSocket?: string; onLog?: (text: string) => void; testTcg?: boolean;}
 export class QemuMachine {
     child!: ChildProcessWithoutNullStreams;
     exited!: Promise<number>;
@@ -45,6 +45,7 @@ export class QemuMachine {
     private log(text: string) {this.options.onLog?.(text);}
     private async launch() {
         const opts = this.options;
+        if (opts.macBridgeSocket && (process.platform !== 'darwin' || opts.tap)) throw new Error('Mac bridge requires macOS and cannot be combined with TAP');
         if (opts.tap && process.platform !== 'win32') throw new Error('Ethernet bridging requires Windows');
         this.config = JSON.parse(await fs.readFile(path.join(opts.resources, 'qemu.json'), 'utf8'));
         if (this.config.schema !== 1 || !['amd64', 'arm64'].includes(this.config.arch)) throw new Error('Unsupported QEMU resource manifest');
@@ -92,11 +93,15 @@ export class QemuMachine {
         });
         this.seed.listen(0, '127.0.0.1'); await once(this.seed, 'listening');
         const address = this.seed.address(); if (!address || typeof address === 'string') throw new Error('Cannot create guest configuration endpoint');
-        const args = argumentsFor(this.config, opts.resources, disk, accel, opts.memoryMiB, opts.cpus, `http://10.0.2.2:${address.port}/${token}/`, this.identity.mac, path.join(this.root, 'boot.log'), opts.tap);
+        const args = argumentsFor(this.config, opts.resources, disk, accel, opts.memoryMiB, opts.cpus, `http://10.0.2.2:${address.port}/${token}/`, this.identity.mac, path.join(this.root, 'boot.log'), opts.tap, !!opts.macBridgeSocket);
         this.log(`Disk: ${disk}\n`);
         if (opts.tap) this.log(`Ethernet guest MAC ${lanMac(this.identity.mac)}; adapter ${opts.tap}\n`);
         this.log(`QEMU Debian ${this.config.arch}; accelerator=${accel}; ${opts.cpus} CPUs; ${opts.memoryMiB} MiB\n`);
-        this.child = spawn(resourcePath(opts.resources, this.config.binary), args, {stdio: 'pipe', windowsHide: true});
+        const binary = resourcePath(opts.resources, this.config.binary);
+        if (opts.macBridgeSocket && !this.config.bridgeClient) throw new Error('This package does not contain the Mac bridge client');
+        this.child = opts.macBridgeSocket
+            ? spawn(resourcePath(opts.resources, this.config.bridgeClient!), [opts.macBridgeSocket, binary, ...args], {stdio: 'pipe', windowsHide: true})
+            : spawn(binary, args, {stdio: 'pipe', windowsHide: true});
         this.child.stderr.on('data', data => {this.stderr = (this.stderr + data).slice(-16384); this.log(data.toString());});
         const parentExit = () => {if (!this.ended) this.child.kill();};
         process.once('exit', parentExit);
@@ -204,7 +209,7 @@ export class QemuMachine {
     }
     async desktopSettings(_outlines: boolean) {return 'QEMU guest; live window dragging and full XFCE desktop.\n';}
     async lanDhcp() {
-        if (!this.options.tap) return;
+        if (!this.options.tap && !this.options.macBridgeSocket) return;
         const configuration = `[Match]\nMACAddress=${lanMac(this.identity.mac)}\n[Network]\nDHCP=yes\n[DHCPv4]\nRouteMetric=10\n`;
         const setup = await this.exec('/bin/sh', ['-ec', 'mkdir -p /etc/systemd/network; cat > /etc/systemd/network/10-unkernel-lan.network; systemctl enable --now systemd-networkd; networkctl reload'], {user: 'root', input: configuration});
         if (setup.exitCode !== 0) throw new Error('Cannot configure Ethernet DHCP: ' + setup.stderr);

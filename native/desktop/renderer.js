@@ -9,22 +9,31 @@ const api = window.nativeLinux;
 const $ = id => document.getElementById(id);
 const terminal = new Terminal({fontSize: 14, theme: {background: '#101318'}, cursorBlink: true});
 const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open($('terminal'));
-let rfb, running = false, guest = 'debian';
+let rfb, running = false, guest = 'debian', macBridge = false;
 const heldKeys = new Set();
 const macKeyboard = /Mac/.test(navigator.platform);
 const modifiers = [[0xffe3, 'ControlLeft'], [0xffe1, 'ShiftLeft'], [0xffe2, 'ShiftRight'], [macKeyboard ? 0xffe9 : 0xffeb, 'MetaLeft'], [macKeyboard ? 0xffeb : 0xffec, 'MetaRight']];
 async function refreshAdapters() {
     const selected = $('tap').value || localStorage.getItem('tapAdapter');
     const adapters = await api.tapAdapters();
-    $('tap').replaceChildren(...adapters.map(a => new Option(`${a.name} · ${a.guid}`, a.guid)));
+    $('tap').replaceChildren(...adapters.map(a => new Option(`${a.name} · ${a.guid}${macBridge ? (a.connected ? " · connected" : " · disconnected") + (a.ready ? " · ready" : "") : ""}`, a.guid)));
     if (adapters.some(a => a.guid === selected)) $('tap').value = selected;
-    if (!adapters.length) $('tap').add(new Option('No TAP-Windows6 adapter installed', ''));
+    if (!adapters.length) $('tap').add(new Option(macBridge ? 'No physical Mac interface found' : 'No TAP-Windows6 adapter installed', ''));
 }
 $('network').onchange = () => {$('tap-settings').hidden = $('network').value !== 'tap'; if (!$('tap-settings').hidden) void refreshAdapters().catch(error);};
 $('tap-refresh').onclick = () => refreshAdapters().catch(error);
 $('tap-download').onclick = () => api.networkSetup('download').catch(error);
 $('network-connections').onclick = () => api.networkSetup('connections').catch(error);
 $('tap').onchange = () => localStorage.setItem('tapAdapter', $('tap').value);
+async function configureMacBridge(action) {
+    $('boot').disabled = true; $('mac-bridge-install').disabled = true; $('mac-bridge-remove').disabled = true;
+    $('status').textContent = 'Approve the macOS administrator dialog to configure the bridge…';
+    try {await api.networkSetup(action, $('tap').value); await refreshAdapters(); $('status').textContent = action === 'install-bridge' ? 'Mac bridge ready · start Debian to request a LAN address' : 'Mac bridge removed';}
+    catch (e) {error(e);}
+    finally {$('boot').disabled = false; $('mac-bridge-install').disabled = false; $('mac-bridge-remove').disabled = false;}
+}
+$('mac-bridge-install').onclick = () => configureMacBridge('install-bridge');
+$('mac-bridge-remove').onclick = () => configureMacBridge('remove-bridge');
 document.addEventListener('keydown', e => heldKeys.add(e.code), true);
 document.addEventListener('keyup', e => heldKeys.delete(e.code), true);
 window.addEventListener('blur', () => heldKeys.clear());
@@ -94,13 +103,16 @@ $('desktop-tab').onclick = () => showDesktop().catch(error);
 $('mount').onclick = async () => {try {const path = await api.mount($('readonly').checked); if (path) {$('status').textContent = `Folder available at ${path}`; log(`Shared folder: ${path}\n`);}} catch(e) {error(e);}};
 $('shutdown').onclick = async () => {try {$('status').textContent = 'Shutting down and saving…'; await api.shutdown();} catch(e) {error(e);}};
 api.info().then(info => {
+    macBridge = !!info.hasMacBridge;
+    $('windows-bridge-help').hidden = macBridge; $('mac-bridge-help').hidden = !macBridge;
+    if (macBridge) {$('tap-label').textContent = 'Mac interface'; $('network').querySelector('[value=tap]').textContent = 'Own LAN IP (Mac bridge)';}
     $('memory').max = info.maxMemory; $('memory').value = info.memory;
     $('zram').max = info.memory; $('zram').value = Math.floor(info.memory / 2);
     $('memory').onchange = () => {$('zram').max = $('memory').value; if (Number($('zram').value) > Number($('memory').value)) $('zram').value = $('memory').value;};
     const chooseGuest = () => {
         guest = $('guest').value;
-        $('network').querySelector('[value=tap]').disabled = !info.hasTap || guest !== 'debian';
-        if (!info.hasTap || guest !== 'debian') {$('network').value = 'nat'; $('tap-settings').hidden = true;}
+        $('network').querySelector('[value=tap]').disabled = !(info.hasTap || info.hasMacBridge) || guest !== 'debian';
+        if (!(info.hasTap || info.hasMacBridge) || guest !== 'debian') {$('network').value = 'nat'; $('tap-settings').hidden = true;}
         const caps = guest === 'android' ? info.android : info;
         $('memory').min = guest === 'android' ? 2048 : 512; $('memory').max = caps.maxMemory;
         $('memory').value = Math.min(caps.maxMemory, Math.max(Number($('memory').min), Number($('memory').value))); $('memory').onchange();

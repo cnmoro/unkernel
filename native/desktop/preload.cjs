@@ -3,7 +3,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('nativeLinux', {
   tapAdapters: () => ipcRenderer.invoke('tap-adapters'),
-  networkSetup: action => ipcRenderer.invoke('network-setup', action),
+  networkSetup: (action, adapter) => ipcRenderer.invoke('network-setup', action, adapter),
   fullscreen: enabled => ipcRenderer.invoke('fullscreen', enabled),
   info: () => ipcRenderer.invoke('info'),
   diagnostics: () => ipcRenderer.invoke('diagnostics'),

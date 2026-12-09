@@ -11,14 +11,15 @@ export function accelerator(platform: string, hostArch: string, guestArch: Archi
     if (platform === 'linux') return 'kvm';
     throw new Error('Hardware-accelerated Debian is unavailable on this platform');
 }
-export interface QemuResources {schema: 1; arch: Architecture; binary: string; imageTool: string; firmware?: string; dataDirectory?: string; image: string;}
+export interface QemuResources {schema: 1; arch: Architecture; binary: string; imageTool: string; firmware?: string; dataDirectory?: string; image: string; bridgeClient?: string;}
 export function resourcePath(root: string, file: string): string {
     if (!file || path.isAbsolute(file) || file.split(/[\\/]/).includes('..')) throw new Error('Invalid QEMU resource path');
     return path.join(root, file);
 }
-export function argumentsFor(config: QemuResources, root: string, disk: string, acceleration: Accelerator, memory: number, cpus: number, seed: string, mac: string, serial: string, tap?: string): string[] {
+export function argumentsFor(config: QemuResources, root: string, disk: string, acceleration: Accelerator, memory: number, cpus: number, seed: string, mac: string, serial: string, tap?: string, macBridge = false): string[] {
     if (!Number.isInteger(memory) || memory < 512 || memory > 262144 || !Number.isInteger(cpus) || cpus < 1 || cpus > 64) throw new Error('Invalid virtual machine resources');
     if (tap && (tap.includes('\0') || Buffer.byteLength(tap) > 255 || !['whpx', 'tcg'].includes(acceleration))) throw new Error('Ethernet bridging requires a Windows TAP adapter');
+    if (macBridge && (tap || !['hvf', 'tcg'].includes(acceleration))) throw new Error('Mac bridge requires HVF and cannot be combined with TAP');
     const args = ['-machine', config.arch === 'arm64' ? 'virt' : 'q35', '-accel', acceleration,
         '-m', String(memory), '-smp', String(cpus), '-display', 'none', '-qmp', 'stdio',
         '-serial', 'file:' + serial, '-no-reboot', '-name', 'Unkernel Debian',
@@ -31,6 +32,7 @@ export function argumentsFor(config: QemuResources, root: string, disk: string, 
     if (config.dataDirectory) args.push('-L', resourcePath(root, config.dataDirectory));
     if (config.firmware) args.push('-bios', resourcePath(root, config.firmware));
     if (tap) args.push('-netdev', JSON.stringify({type: 'tap', id: 'lan', ifname: tap}), '-device', `virtio-net-pci,netdev=lan,mac=${lanMac(mac)}`);
+    if (macBridge) args.push('-netdev', 'socket,id=lan,fd=3', '-device', `virtio-net-pci,netdev=lan,mac=${lanMac(mac)}`);
     return args;
 }
 export function shellQuote(value: string): string {if (value.includes('\0')) throw new Error('NUL is not allowed in a command'); return "'" + value.replaceAll("'", "'\\''") + "'";}

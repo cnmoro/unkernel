@@ -22,6 +22,8 @@ It keeps XFCE, terminal switching, folder sharing, text clipboard, selectable RA
 and zram, growing persistent QCOW2 disks, and native full screen (including a
 macOS Space). QEMU and the prepared Debian image are bundled; Windows needs
 Windows Hypervisor Platform enabled. There is no automatic emulation fallback.
+Own LAN IP uses a TAP Ethernet bridge on Windows and a bundled, administrator-enabled
+Mac bridge service on macOS, with physical Wi-Fi/Ethernet interface selection.
 
 See **[the QEMU build, packaging and setup guide](native/qemu/README.md)** and the
 `QEMU desktop` workflow for this edition. It uses separate disks from the older

@@ -57,7 +57,7 @@ adapter MAC. A DHCP reservation can therefore give Debian a stable router IP.
 The router must permit another MAC/lease. Other LAN devices can reach listening
 guest services directly; apply guest firewall rules as you would for a physical
 Linux PC. Windows bridge behavior depends on the Ethernet driver and network.
-This backend is not offered for macOS or Wi-Fi. NAT remains available everywhere.
+This TAP backend is not offered for macOS or Wi-Fi. The separate [QEMU desktop](qemu/README.md#own-lan-ip-on-macos) supports a macOS bridge through its bundled network service. NAT remains available everywhere.
 
 To undo: shut down Debian, remove the adapters from the Windows Network Bridge,
 and select NAT in Unkernel. Removing a bridge or TAP adapter does not change the

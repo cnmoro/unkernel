@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { WebSocketServer } from 'ws';
 import {selectedTap, tapAdapters} from './network.ts';
+import {selectedMacInterface, macBridgeAdapters, ensureMacBridge, removeMacBridge} from './qemu/macos-network.ts';
 import { QemuMachine } from './qemu/machine.ts';
 import { NativeMachine } from '../machine.ts';
 import { importFolder } from '../import-folder.ts';
@@ -36,6 +37,8 @@ function sendFrame() {
 }
 const smpExecutable = path.join(resources, process.platform === 'win32' ? 'unkernel-native-smp.exe' : 'unkernel-native-smp');
 let hasTap = false;
+let hasMacBridge = false;
+let networkChanging = false;
 let hasJit = false, hasSmpJit = false, maxCpus = 1;
 let featuresPromise: Promise<void> | undefined;
 const initrd = path.join(resources, 'base.cpio');
@@ -56,7 +59,7 @@ let bootLog = '';
 let maxMemory = Math.max(512, Math.min(262144, Math.floor(os.totalmem() / 1048576) - 2048));
 async function loadFeatures() {
     featuresPromise ??= (async () => {
-        if (hardwareBackend) {maxCpus = Math.min(64, os.availableParallelism()); hasTap = process.platform === 'win32'; return;}
+        if (hardwareBackend) {maxCpus = Math.min(64, os.availableParallelism()); hasTap = process.platform === 'win32'; hasMacBridge = process.platform === 'darwin' && existsSync(path.join(qemuResources, 'macos-network/helper.json')); return;}
         const read = async (file: string, guest = 'debian') => {
             const output = await run(file, ['--features'], {windowsHide: true, timeout: 10000, maxBuffer: 65536});
             const info = JSON.parse(output.stdout);
@@ -266,11 +269,21 @@ async function main() {
         trusted(event);
         const ready = hardwareBackend || [executable, initrd, distro, template].every(existsSync);
         if (ready) await loadFeatures();
-        return {backend: hardwareBackend ? 'qemu' : 'native', hasTap, maxMemory, hasJit, hasSmpJit, maxCpus, memory: Math.max(512, Math.min(4096, Math.floor(maxMemory / 2))), ready, resources: hardwareBackend ? qemuResources : resources, root, android: androidCaps};
+        return {backend: hardwareBackend ? 'qemu' : 'native', hasTap, hasMacBridge, maxMemory, hasJit, hasSmpJit, maxCpus, memory: Math.max(512, Math.min(4096, Math.floor(maxMemory / 2))), ready, resources: hardwareBackend ? qemuResources : resources, root, android: androidCaps};
     });
-    ipcMain.handle('tap-adapters', async event => {trusted(event); return tapAdapters();});
-    ipcMain.handle('network-setup', async (event, action) => {
+    ipcMain.handle('tap-adapters', async event => {trusted(event); return hasMacBridge ? macBridgeAdapters() : tapAdapters();});
+    ipcMain.handle('network-setup', async (event, action, selected) => {
         trusted(event);
+        if (hasMacBridge && ['install-bridge', 'remove-bridge'].includes(action)) {
+            if (vm || booting || networkChanging) throw new Error('Shut down Debian and wait for any network setup to finish');
+            const iface = selectedMacInterface('tap', selected)!;
+            networkChanging = true;
+            try {
+                if (action === 'install-bridge') await ensureMacBridge(qemuResources, iface);
+                else await removeMacBridge(iface);
+            } finally {networkChanging = false;}
+            return;
+        }
         if (action === 'download') return shell.openExternal('https://openvpn.net/community-downloads/');
         if (action === 'connections' && process.platform === 'win32') {
             await run(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'control.exe'), ['ncpa.cpl'], {windowsHide: true});
@@ -305,7 +318,7 @@ async function main() {
         return storage ?? null;
     });
     ipcMain.handle('boot', async (event, options) => {
-        trusted(event); if (vm || booting) throw new Error('A guest is already running');
+        trusted(event); if (vm || booting || networkChanging) throw new Error('A guest is already running or network setup is in progress');
         await loadFeatures();
         const guest = guestName(options?.guest ?? 'debian');
         const caps = guest === 'android' ? androidCaps : {hasJit, hasSmpJit, maxCpus, maxMemory};
@@ -320,7 +333,8 @@ async function main() {
         if (typeof jit !== 'boolean' || (jit && !(cpus === 1 ? caps.hasJit : caps.hasSmpJit))) throw new Error('This runtime was built without JIT support');
         if (!Number.isInteger(memory) || memory < 512 || memory > caps.maxMemory || (guest === 'android' && memory < 2048) || !Number.isInteger(gib) || gib < (hardwareBackend ? 12 : 4) || gib > 1024) throw new Error('Invalid memory or disk size');
         if (!Number.isInteger(cpus) || cpus < 1 || cpus > caps.maxCpus || (!hardwareBackend && cpus > 1 && !existsSync(smpExe))) throw new Error('Requested CPU configuration is unavailable');
-        const tap = selectedTap(options?.network, options?.tap, hasTap && guest === 'debian');
+        const macInterface = hasMacBridge ? selectedMacInterface(options?.network, options?.tap) : undefined;
+        const tap = hasMacBridge ? undefined : selectedTap(options?.network, options?.tap, hasTap && guest === 'debian');
         const adapter = tap ? (await tapAdapters()).find(a => a.guid.toLowerCase() === tap.toLowerCase()) : undefined;
         if (tap && !adapter) throw new Error('The selected TAP adapter is no longer installed. Refresh the adapter list.');
         booting = true;
@@ -330,9 +344,10 @@ async function main() {
                 const choice = await dialog.showMessageBox(window, {type: 'info', message: 'This folder contains an earlier Linux installation.', detail: 'This version creates a separate Debian installation. The previous disk is preserved; installed applications are not transferred automatically.', buttons: ['Cancel', 'Create separate installation'], defaultId: 0, cancelId: 0});
                 if (choice.response !== 1) throw new Error('New installation cancelled');
             }
+            const macBridgeSocket = macInterface ? await ensureMacBridge(qemuResources, macInterface) : undefined;
             const data = hardwareBackend ? undefined : await dataDisk(gib, guest);
             currentGuest = guest; pendingFrame = false; pendingAudio = 0; lastFrame = undefined;
-            const current = hardwareBackend ? await QemuMachine.start({resources: qemuResources, storage, memoryMiB: memory, cpus, diskGiB: gib, zramMiB, tap: adapter?.name, onLog: report, testTcg: process.env.KW_QEMU_TEST_TCG === '1'}) : await NativeMachine.start({guest, executable: cpus > 1 ? smpExe : upExe, initrd: guest === 'android' ? androidInitrd : initrd, distro: guest === 'android' ? androidDistro : distro, data, memoryMiB: memory, cpus, zramMiB, tap, jit: jit ? true : undefined,
+            const current = hardwareBackend ? await QemuMachine.start({resources: qemuResources, storage, memoryMiB: memory, cpus, diskGiB: gib, zramMiB, tap: adapter?.name, macBridgeSocket, onLog: report, testTcg: process.env.KW_QEMU_TEST_TCG === '1'}) : await NativeMachine.start({guest, executable: cpus > 1 ? smpExe : upExe, initrd: guest === 'android' ? androidInitrd : initrd, distro: guest === 'android' ? androidDistro : distro, data, memoryMiB: memory, cpus, zramMiB, tap, jit: jit ? true : undefined,
                 onFrame: guest === 'android' ? frame => {lastFrame = frame; sendFrame();} : undefined,
                 onAudio: guest === 'android' ? chunk => {
                     if (window.isDestroyed() || (chunk.event === 5 && pendingAudio >= 32)) return;
@@ -342,7 +357,7 @@ async function main() {
                 onConsole: report, onLog: report}); vm = current;
             void current.exited.then(code => { void removeTemporaryDisk().catch(error => report(String(error))); if (vm === current) vm = undefined; terminal = undefined; vnc?.close(); if (!window.isDestroyed()) window.webContents.send('exit', code); });
             await current.ready(hardwareBackend ? 300000 : guest === 'android' ? 240000 : 120000);
-            if (tap) {await current.lanDhcp(); report('LAN bridge: requesting and renewing an address from your router. Use ip -4 addr to inspect the lease.\n');}
+            if (tap || macBridgeSocket) {await current.lanDhcp(); report('LAN bridge: requesting and renewing an address from your router. Use ip -4 addr to inspect the lease.\n');}
             terminal = await current.terminal();
             void (async () => { const reader = terminal!.output.getReader(); try {for (;;) {const r = await reader.read(); if (r.done) break; if (!window.isDestroyed()) window.webContents.send('terminal', r.value);}} catch (error) {report(String(error));} finally {reader.releaseLock();} })();
             return {persistent: !!storage};

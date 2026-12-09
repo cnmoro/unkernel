@@ -32,6 +32,31 @@ and notarization. Open the DMG and drag the app to Applications. For a trusted
 development download blocked by Gatekeeper, use macOS System Settings → Privacy
 & Security → Open Anyway after attempting to open it. The Windows x64 image cannot be opened as an ARM64 installation.
 
+## Own LAN IP on macOS
+
+Select **Own LAN IP (Mac bridge)**, choose the connected Wi-Fi or Ethernet
+interface, and click **Enable Mac bridge**. Approve the native macOS administrator
+dialog, then start Debian. Starting Debian with a selected, unconfigured bridge
+also offers setup. A bundled `socket_vmnet` service connects a second virtual
+NIC to the chosen physical interface; Debian requests DHCP from the router with
+a stable MAC per saved installation. The internal NAT/control NIC remains for
+terminal, VNC and folder sharing. Inspect the LAN address with `ip -4 addr`.
+
+Only the network service runs as root. Electron, QEMU and the guest disk remain
+owned by the desktop user. The helper is installed under
+`/Library/PrivilegedHelperTools`, with a per-user/interface launch daemon and
+private socket directory under `/Library/Application Support/Unkernel/network`.
+Setup does not create passwordless sudo rules or change the Mac's physical
+interface configuration. The service starts again after a Mac restart. Changing
+the helper version can require administrator approval again.
+
+Shut down Debian before changing interfaces or clicking **Remove Mac bridge**.
+Removal stops that interface's service and deletes its launch daemon and socket;
+the shared helper executable remains available for other configured interfaces.
+NAT remains available without this service. The network must allow another device
+and DHCP lease; Wi-Fi isolation and managed-network policies may prevent it.
+Other LAN devices can reach services listening on Debian's LAN interface.
+
 ## Storage and sharing
 
 Choose a local folder to keep a self-contained `unkernel-qemu-amd64.qcow2` or
@@ -128,6 +153,20 @@ The `QEMU desktop` GitHub workflow builds both image architectures, bundles and
 signs the Mac runtime, creates Windows Setup and macOS DMG artifacts, and records
 a hardware accelerator probe separately from guest and UI tests. Hosted runners
 that lack nested virtualization explicitly use TCG for functional tests only.
+
+### Rebuild with an existing bundled Mac runtime
+
+To update the application without installing Homebrew QEMU again, use the
+resources from a trusted existing Unkernel QEMU package. The helper is rebuilt
+from the pinned source included in this repository; Apple command-line build
+tools are required. Build the desktop UI first as above.
+
+```sh
+KW_QEMU_BUNDLED_RUNTIME=1 \
+KW_QEMU_RUNTIME='/Applications/Unkernel Desktop.app/Contents/Resources/qemu' \
+KW_QEMU_IMAGE='/Applications/Unkernel Desktop.app/Contents/Resources/qemu/debian.qcow2' \
+  node native/qemu/package.mjs darwin arm64
+```
 
 ### macOS development signing
 
