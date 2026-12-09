@@ -208,7 +208,7 @@ async function main() {
         await fs.writeFile(selected.filePath, JSON.stringify({
             date: new Date().toISOString(), version: app.getVersion(), platform: process.platform,
             arch: process.arch, osRelease: os.release(), totalMemory: os.totalmem(), freeMemory: os.freemem(),
-            availableCpus: os.availableParallelism(), running: !!vm, resources, storage, disk,
+            availableCpus: os.availableParallelism(), guest: currentGuest, running: !!vm, resources, storage, disk,
             versions: process.versions, bootLog,
         }, null, 2), {mode: 0o600});
         return true;

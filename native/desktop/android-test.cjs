@@ -9,7 +9,13 @@ const os = require('node:os');
     const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'native-android-window-'));
     let app;
     try {
-        app = await electron.launch({args: [__dirname], env: {...process.env}});
+        const env = {...process.env};
+        if (process.env.NATIVE_DESKTOP_EXE) delete env.KW_NATIVE_RESOURCES;
+        const profile = `--user-data-dir=${path.join(folder, 'profile')}`;
+        app = await electron.launch({
+            ...(process.env.NATIVE_DESKTOP_EXE ? {executablePath: process.env.NATIVE_DESKTOP_EXE, args: [profile]} : {args: [__dirname, profile]}),
+            env,
+        });
         await app.evaluate(({dialog}, folder) => {dialog.showOpenDialog = async () => ({canceled: false, filePaths: [folder]});}, folder);
         const page = await app.firstWindow(); page.setDefaultTimeout(30000);
         const errors = []; page.on('pageerror', error => errors.push(error.message));

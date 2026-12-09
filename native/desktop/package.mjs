@@ -24,8 +24,16 @@ try {
     await fs.copyFile(runtime, path.join(resources, platform === 'win32' ? 'unkernel-native.exe' : 'unkernel-native'));
     const jitLibrary = platform === 'win32' ? 'wasmtime.dll' : platform === 'darwin' ? 'libwasmtime.dylib' : 'libwasmtime.so';
     let hasJit = false;
-    try {await fs.copyFile(path.join(path.dirname(runtime), jitLibrary), path.join(resources, jitLibrary)); hasJit = true;}
-    catch (error) {if (error.code !== 'ENOENT') throw error;}
+    let jitHash;
+    for (const binary of [runtime, process.env.KW_NATIVE_SMP_RUNTIME, process.env.KW_NATIVE_ANDROID_RUNTIME, process.env.KW_NATIVE_ANDROID_SMP_RUNTIME].filter(Boolean)) {
+        const library = path.join(path.dirname(binary), jitLibrary);
+        let bytes;
+        try {bytes = await fs.readFile(library);} catch (error) {if (error.code === 'ENOENT') continue; throw error;}
+        const hash = createHash('sha256').update(bytes).digest('hex');
+        if (jitHash && jitHash !== hash) throw new Error('The selected native runtimes have incompatible Wasmtime libraries');
+        if (!hasJit) await fs.copyFile(library, path.join(resources, jitLibrary));
+        hasJit = true; jitHash = hash;
+    }
     if (platform !== 'win32') await fs.chmod(path.join(resources, 'unkernel-native'), 0o755);
     if (process.env.KW_NATIVE_SMP_RUNTIME) {
         const name = platform === 'win32' ? 'unkernel-native-smp.exe' : 'unkernel-native-smp';

@@ -15,9 +15,10 @@ const os = require('node:os');
         for (const reboot of [false, true]) {
             const env = {...process.env};
             if (process.env.NATIVE_DESKTOP_EXE) delete env.KW_NATIVE_RESOURCES;
+            const profile = `--user-data-dir=${path.join(folder, 'profile')}`;
             app = await electron.launch(process.env.NATIVE_DESKTOP_EXE
-                ? {executablePath: process.env.NATIVE_DESKTOP_EXE, args: [], env}
-                : {args: [__dirname], env});
+                ? {executablePath: process.env.NATIVE_DESKTOP_EXE, args: [profile], env}
+                : {args: [__dirname, profile], env});
             await app.evaluate(({dialog}, folder) => { dialog.showOpenDialog = async () => ({canceled: false, filePaths: [folder]}); }, folder);
             await app.evaluate(({dialog}, file) => { dialog.showSaveDialog = async () => ({canceled: false, filePath: file}); }, path.join(folder, 'diagnostics.json'));
             const page = await app.firstWindow(); page.setDefaultTimeout(30000);
