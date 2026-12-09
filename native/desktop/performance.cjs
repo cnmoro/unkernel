@@ -47,8 +47,8 @@ const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:
   await page.locator('#readonly').uncheck();await page.locator('#mount').click();
   await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('/mnt/folder1'));
   // Let session autostart finish before interleaved samples.
-  await new Promise(r=>setTimeout(r,15000));
-  console.log('PAINT_CONFIG',JSON.stringify({date:new Date().toISOString(),host:os.cpus()[0]?.model,cpus:process.env.NATIVE_CPUS??'1',jit:process.env.NATIVE_JIT??'0',textured:process.env.PAINT_TEXTURE==='1',executable:process.env.NATIVE_DESKTOP_EXE??'development'}));
+  await new Promise(r=>setTimeout(r,Number(process.env.PAINT_SETTLE_MS??15000)));
+  console.log('PAINT_CONFIG',JSON.stringify({date:new Date().toISOString(),host:os.cpus()[0]?.model,settleMs:Number(process.env.PAINT_SETTLE_MS??15000),cpus:process.env.NATIVE_CPUS??'1',jit:process.env.NATIVE_JIT??'0',textured:process.env.PAINT_TEXTURE==='1',executable:process.env.NATIVE_DESKTOP_EXE??'development'}));
   const results=[];
   for(const [index,mode] of (process.env.PAINT_MODES??'default,default,default').split(',').entries()){
    if(index){await page.evaluate(mode=>{window.paintMode=mode;window.paintSockets.at(-1).close();},mode);await page.waitForFunction(()=>document.querySelector('#status').textContent==='Desktop disconnected');await page.locator('#desktop-tab').click();await page.waitForFunction(()=>document.querySelector('#status').textContent==='Running');}

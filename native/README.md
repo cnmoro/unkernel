@@ -416,7 +416,9 @@ Use `xvfb-run -a` before `node` on headless Linux. Set `NATIVE_DESKTOP_EXE` inst
 of `KW_NATIVE_RESOURCES` to test a packaged app. For an interleaved comparison,
 set `PAINT_MODES=tight,local,tight,local,tight,local`; `tight` restores the previous
 JPEG/compression preferences only inside the test. Discard the first cold sample,
-keep CPU/JIT settings identical, and avoid other CPU-intensive work. The reported
+keep CPU/JIT settings identical, and avoid other CPU-intensive work. Use
+`PAINT_SETTLE_MS=120000` for performance comparisons so XFCE autostart finishes
+before measurement (the default 15-second delay keeps regression tests shorter). The reported
 durations include the workload's intentional 30 Hz pacing; they are not a game
 FPS benchmark. Pixel differences in `tight` can include expected JPEG loss;
 `local` and `default` require exact pixels. `default` tests the shipped settings
