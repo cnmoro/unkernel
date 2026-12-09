@@ -44,6 +44,7 @@ Function .onInit
     MessageBox MB_ICONSTOP "Unkernel Desktop requires 64-bit Windows."
     Abort
   ${{EndIf}}
+  SetRegView 64
 FunctionEnd
 Name "Unkernel Desktop (development)"
 OutFile {quoted(output)}
@@ -61,6 +62,7 @@ UninstPage uninstConfirm
 UninstPage instfiles
 Section
   SetShellVarContext current
+  SetRegView 64
   SetOutPath "$INSTDIR"
   File /r {quoted(str(package) + os.sep + '*')}
   WriteUninstaller "$INSTDIR\\Uninstall.exe"
@@ -76,6 +78,7 @@ Section
 SectionEnd
 Section "Uninstall"
   SetShellVarContext current
+  SetRegView 64
 {removals}
   Delete "$INSTDIR\\Uninstall.exe"
   RMDir "$INSTDIR"
