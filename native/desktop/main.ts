@@ -184,6 +184,8 @@ async function main() {
         await loadFeatures();
         const memory = options?.memory, gib = options?.diskGiB;
         const cpus = options?.cpus ?? 1;
+        const zramMiB = options?.zramMiB;
+        if (!Number.isInteger(zramMiB) || zramMiB < 0 || zramMiB > memory) throw new Error('Compressed swap capacity must be between 0 and guest RAM in MiB');
         const jit = options?.jit ?? false;
         if (typeof jit !== 'boolean' || (jit && !(cpus === 1 ? hasJit : hasSmpJit))) throw new Error('This runtime was built without JIT support');
         if (!Number.isInteger(memory) || memory < 512 || memory > maxMemory || !Number.isInteger(gib) || gib < 4 || gib > 1024) throw new Error('Invalid memory or disk size');
@@ -191,7 +193,7 @@ async function main() {
         booting = true;
         try {
             const data = await dataDisk(gib);
-            const current = await NativeMachine.start({executable: cpus > 1 ? smpExecutable : executable, initrd, distro, data, memoryMiB: memory, cpus, jit: jit ? true : undefined,
+            const current = await NativeMachine.start({executable: cpus > 1 ? smpExecutable : executable, initrd, distro, data, memoryMiB: memory, cpus, zramMiB, jit: jit ? true : undefined,
                 onConsole: report, onLog: report}); vm = current;
             void current.exited.then(code => { if (vm === current) vm = undefined; terminal = undefined; vnc?.close(); if (!window.isDestroyed()) window.webContents.send('exit', code); });
             await current.ready(); terminal = await current.terminal();

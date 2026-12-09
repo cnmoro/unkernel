@@ -73,6 +73,14 @@ shutdown with continuous discard disabled. Wine's zero-range implementation did
 not reclaim host allocation in this test; real Windows and macOS checks remain
 in the platform CI matrix.
 
+Native Debian's zram setup accepts capacities through 256 GiB. The CLI defaults
+to half the guest's usable RAM; `NativeMachine` accepts `zramMiB`, and the window
+lets the user choose a capacity up to the selected guest RAM or zero to disable
+it. This is logical swap capacity, not extra physical memory: compressed pages
+consume guest RAM on demand. The matching base initramfs supplies the native
+service override even when the Debian image predates this support. Browser
+boots retain their existing zram setup.
+
 ## Optional native CPU JIT
 
 Fetch the checksum-pinned Wasmtime C API with `python3 native/wasmtime-deps.py
@@ -131,7 +139,7 @@ source path through `KW_NATIVE_SMP_RUNTIME`. Build both executables with
 `WASMTIME_ROOT` to offer JIT with either CPU configuration. The window queries
 `--features` from each executable to discover its actual limits and JIT support.
 
-Choose RAM, CPUs and disk capacity, optionally select a storage folder, and start
+Choose RAM, compressed swap capacity, CPUs and disk capacity, optionally select a storage folder, and start
 Debian. The application creates `unkernel-native-data.img` there. Reopening the
 same folder reuses installed packages and files. The disk capacity is its logical
 maximum, not an assertion that the host has that much free space. Growing it
@@ -269,6 +277,11 @@ the native guest. A Node filesystem adapter exercises the File System Access
 contract; this is not a browser picker/UI test. `BROWSER_KERNEL` selects the
 matching browser bundle. Hashes verify that importing and subsequent native
 writes leave the source folder unchanged.
+
+`node native/tests/zram.ts` checks automatic, custom and disabled zram with a
+32 GiB guest by default (`NATIVE_TEST_MEMORY=2048` for smaller CI machines),
+then pages out 64 MiB and verifies the data after swapping it back in. The
+uniform-page workload tests correctness, not a typical compression ratio.
 
 `node native/tests/discard.ts` checks physical allocation before/after guest
 TRIM, automatic shutdown reclamation and reboot with surviving data. It uses

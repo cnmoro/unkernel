@@ -41,7 +41,7 @@ $('import').onclick = async () => {
 $('boot').onclick = async () => {
     $('boot').disabled = true; $('status').textContent = 'Booting Debian…'; terminal.clear();
     try {
-        const result = await api.boot({memory: Number($('memory').value), diskGiB: Number($('disk').value), cpus: Number($('cpus').value), jit: $('jit').checked});
+        const result = await api.boot({memory: Number($('memory').value), diskGiB: Number($('disk').value), zramMiB: Number($('zram').value), cpus: Number($('cpus').value), jit: $('jit').checked});
         state(true); $('status').textContent = result.persistent ? 'Running · persistent disk' : 'Running · temporary'; showTerminal();
         if ($('auto-desktop').checked) await showDesktop();
     } catch(e) {error(e); $('boot').disabled = false;}
@@ -53,6 +53,8 @@ $('mount').onclick = async () => {try {const path = await api.mount($('readonly'
 $('shutdown').onclick = async () => {try {$('status').textContent = 'Shutting down and saving…'; await api.shutdown();} catch(e) {error(e);}};
 api.info().then(info => {
     $('memory').max = info.maxMemory; $('memory').value = info.memory;
+    $('zram').max = info.memory; $('zram').value = Math.floor(info.memory / 2);
+    $('memory').onchange = () => {$('zram').max = $('memory').value; if (Number($('zram').value) > Number($('memory').value)) $('zram').value = $('memory').value;};
     $('jit').disabled = !info.hasJit;
     $('cpus').onchange = () => {$('jit').disabled = !(Number($('cpus').value) === 1 ? info.hasJit : info.hasSmpJit); if ($('jit').disabled) $('jit').checked = false;};
     $('cpus').max = info.maxCpus; $('cpus').disabled = info.maxCpus === 1;

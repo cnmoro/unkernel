@@ -18,6 +18,7 @@ export interface NativeOptions {
     data?: string;
     memoryMiB?: number;
     cpus?: number;
+    zramMiB?: number;
     jit?: boolean;
     timeout?: number;
     onConsole?: (data: string) => void;
@@ -44,6 +45,8 @@ export class NativeMachine {
     }
 
     static async start(options: NativeOptions): Promise<NativeMachine> {
+        if (options.zramMiB !== undefined && (!Number.isInteger(options.zramMiB) || options.zramMiB < 0 || options.zramMiB > Math.min(262144, options.memoryMiB ?? 2048)))
+            throw new Error('Compressed swap capacity must be between 0 and guest RAM in MiB');
         const vm = new NativeMachine();
         const token = randomBytes(32).toString('hex');
         vm.#server.on('connection', socket => {
@@ -77,7 +80,7 @@ export class NativeMachine {
         await once(vm.#server, 'listening');
         const address = vm.#server.address();
         if (!address || typeof address === 'string') throw new Error('Missing native bridge address');
-        const args = ['--initrd', options.initrd, '--memory', String(options.memoryMiB ?? 2048), '--append', 'console=hvc0 kw.growdata=1', '--bridge', String(address.port)];
+        const args = ['--initrd', options.initrd, '--memory', String(options.memoryMiB ?? 2048), '--append', `console=hvc0 kw.growdata=1 kw.zram=${options.zramMiB ?? 'auto'}`, '--bridge', String(address.port)];
         if (options.cpus !== undefined) args.push('--cpus', String(options.cpus));
         if (options.jit === true) args.push('--jit');
         if (options.jit === false) args.push('--no-jit');

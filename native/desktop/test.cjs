@@ -27,6 +27,7 @@ const os = require('node:os');
             await page.waitForFunction(() => document.querySelector('#storage-name').textContent !== 'Temporary session');
             await page.locator('#memory').fill(String(Math.min(8192, Number(await page.locator('#memory').getAttribute('max')))));
             await page.locator('#disk').fill(reboot ? '12' : '8');
+            await page.locator('#zram').fill(reboot ? '0' : '1024');
             if (process.env.NATIVE_CPUS) await page.locator('#cpus').fill(process.env.NATIVE_CPUS);
             if (process.env.NATIVE_JIT === '1') await page.locator('#jit').check();
             await page.locator('#auto-desktop').check();
@@ -51,10 +52,10 @@ const os = require('node:os');
             await page.waitForFunction(() => document.querySelector('#status').textContent.includes('/mnt/folder1'));
             await page.evaluate(reboot => window.nativeLinux.write((reboot
                 ? 'cat ~/desktop-persistence-check > /mnt/folder1/observed.txt; df -B1 / > /mnt/folder1/df.txt'
-                : 'echo desktop-persistence-ok > ~/desktop-persistence-check; cat ~/desktop-persistence-check > /mnt/folder1/observed.txt') + '\r'), reboot);
+                : 'echo desktop-persistence-ok > ~/desktop-persistence-check; cat ~/desktop-persistence-check > /mnt/folder1/observed.txt') + '; cat /sys/block/zram0/disksize > /mnt/folder1/zram.txt\r'), reboot);
             const end = Date.now() + 15000;
             for (;;) {
-                try {assert.match(await fs.readFile(path.join(folder, 'observed.txt'), 'utf8'), /desktop-persistence-ok/); break;}
+                try {assert.match(await fs.readFile(path.join(folder, 'observed.txt'), 'utf8'), /desktop-persistence-ok/); assert.equal(Number(await fs.readFile(path.join(folder, 'zram.txt'), 'utf8')), reboot ? 0 : 1024 ** 3); break;}
                 catch (error) {if (Date.now() > end) throw error; await new Promise(r => setTimeout(r, 200));}
             }
             await page.screenshot({path: path.join(screenshots, `terminal-${reboot ? 'reboot' : 'first'}.png`)});
