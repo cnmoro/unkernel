@@ -5,6 +5,14 @@ project(unkernel_native C)
 option(KW_NATIVE_ANDROID "Build the separate Android kernel ABI (experimental devices)" OFF)
 option(KW_NATIVE_SMP "Build against the shared-memory SMP kernel" OFF)
 set(CMAKE_C_STANDARD 11)
+# Keep compiler settings beside packaged runtimes. In particular, an old local
+# CMake cache must not silently hide a low-optimization build in a release.
+string(TOUPPER "${CMAKE_BUILD_TYPE}" NATIVE_BUILD_KIND)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native-build.txt" CONTENT
+"compiler=${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}
+configuration=$<CONFIG>
+flags=${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${NATIVE_BUILD_KIND}}
+")
 set(WABT_ROOT "" CACHE PATH "Pinned WABT source tree")
 set(KERNEL_C_DIR "" CACHE PATH "wasm2c output directory")
 if(NOT EXISTS "${WABT_ROOT}/wasm2c/wasm-rt.h" OR NOT EXISTS "${KERNEL_C_DIR}/kernel.h")

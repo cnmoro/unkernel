@@ -268,7 +268,10 @@ same folder reuses installed packages and files. The disk capacity is its logica
 maximum, not an assertion that the host has that much free space. Growing it
 requires a stopped guest; the next boot expands ext4 through `kw.growdata=1`.
 The desktop button starts XFCE and connects to guest-local TigerVNC through the
-packet bridge. Its resolution follows the window size. The terminal stays
+packet bridge. The native client negotiates lossless Tight at compression level 0
+and CopyRect, avoiding JPEG encoding in the emulated guest. Both ends of the
+loopback bridge disable TCP packet coalescing to avoid delayed-ACK stalls on
+small input and display messages. Its resolution follows the window size. The terminal stays
 available as a separate view. Closing the window requests a guest shutdown; on
 failure the window stays open for inspection rather than silently killing Linux.
 
@@ -342,6 +345,10 @@ Linux packaging uses the same script with `linux x64` and the Linux executable.
 For JIT packages, keep the pinned Wasmtime extraction available for its license,
 or set `KW_NATIVE_WASMTIME_LICENSE` to that license file. Packages include a
 `build.json` recording the source commit, dirty-tree status and enabled backends.
+New native builds also provide `runtime-build.txt` (and the SMP equivalent) with
+compiler/optimization settings. Packaging rejects recorded low-optimization builds;
+use Release with `-O3` for distributed runtimes. An existing local CMake cache can
+retain an older `-O1` override, so check these records when packaging.
 
 With NSIS installed, generate a per-user installer from the complete package:
 

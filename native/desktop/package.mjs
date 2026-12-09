@@ -22,6 +22,16 @@ try {
     const pkg = JSON.parse(await fs.readFile(path.join(here, 'package.json'), 'utf8'));
     await fs.writeFile(path.join(app, 'package.json'), JSON.stringify({name: pkg.name, version: pkg.version, main: 'dist/main.cjs', license: pkg.license}));
     await fs.copyFile(runtime, path.join(resources, platform === 'win32' ? 'unkernel-native.exe' : 'unkernel-native'));
+    for (const [binary, name] of [[runtime, 'runtime-build.txt'], [process.env.KW_NATIVE_SMP_RUNTIME, 'runtime-smp-build.txt']]) {
+        if (!binary) continue;
+        const info = path.join(path.dirname(binary), 'native-build.txt');
+        try {
+            const text = await fs.readFile(info, 'utf8');
+            const optimization = text.match(/-O[0-3szg]/g)?.at(-1);
+            if (optimization && !['-O2', '-O3'].includes(optimization)) throw new Error(`Rebuild ${binary} with Release -O3 before packaging (found ${optimization})`);
+            await fs.writeFile(path.join(resources, name), text);
+        } catch (error) {if (error.code !== 'ENOENT') throw error;}
+    }
     const jitLibrary = platform === 'win32' ? 'wasmtime.dll' : platform === 'darwin' ? 'libwasmtime.dylib' : 'libwasmtime.so';
     let hasJit = false;
     let jitHash;

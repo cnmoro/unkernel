@@ -55,6 +55,7 @@ export class NativeMachine {
         vm.#guest = options.guest ?? 'debian';
         const token = randomBytes(32).toString('hex');
         vm.#server.on('connection', socket => {
+            socket.setNoDelay(true);
             let authenticated = false;
             let pending: Buffer = Buffer.alloc(0);
             let frame: {id: number; width: number; height: number; row: number; rgba: Uint8Array} | undefined;

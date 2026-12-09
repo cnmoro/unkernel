@@ -15,6 +15,7 @@ typedef SOCKET socket_t;
 #else
 #include <sys/socket.h>
 #include <arpa/inet.h>
+#include <netinet/tcp.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
@@ -53,6 +54,10 @@ int bridge_open(unsigned port, const char *token) {
     WSADATA data; if (WSAStartup(MAKEWORD(2, 2), &data)) return -1;
 #endif
     fd = socket(AF_INET, SOCK_STREAM, 0); if (fd == INVALID_SOCKET) return -1;
+    // Credit acknowledgements, input and small repaint rectangles must not
+    // wait for a delayed TCP ACK before the next vsock packet can be sent.
+    int no_delay = 1;
+    if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const char *)&no_delay, sizeof(no_delay))) { bridge_close(); return -1; }
     struct sockaddr_in addr = {0}; addr.sin_family = AF_INET; addr.sin_port = htons(port); addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr))) { bridge_close(); return -1; }
 #ifdef _WIN32

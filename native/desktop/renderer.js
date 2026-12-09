@@ -3,7 +3,7 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import RFB from '@novnc/novnc';
+import RFB from './local-rfb.js';
 import {openAudio, stopAudio, releaseAndroidInput} from './android-display.js';
 const api = window.nativeLinux;
 const $ = id => document.getElementById(id);

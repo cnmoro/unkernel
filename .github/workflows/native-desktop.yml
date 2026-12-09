@@ -227,6 +227,8 @@ jobs:
           grep -q 'kwtest: 0 failure(s)' kwtest.log
           node --test native/tests/import-folder.ts
           node --test native/tests/nodefs.ts
+          node --test native/tests/vnc-encodings.ts
+          node --test native/tests/package-config.ts
           python -m unittest discover -s native/tests -p test_disk.py
           export NATIVE_EXE="$exe" NATIVE_INITRD="$PWD/native-input/assets/base.cpio" NATIVE_DISTRO="$PWD/native-input/assets/debian.erofs"
           if [ '${{ matrix.platform }}' = win32 ]; then
@@ -277,8 +279,10 @@ jobs:
           fi
           if [ '${{ matrix.platform }}' = linux ]; then
             xvfb-run -a node native/desktop/test.cjs > desktop.log 2>&1
+            PAINT_TEXTURE=1 PAINT_MODES=default,default xvfb-run -a node native/desktop/performance.cjs > desktop-performance.log 2>&1
           else
             node native/desktop/test.cjs > desktop.log 2>&1
+            PAINT_TEXTURE=1 PAINT_MODES=default,default node native/desktop/performance.cjs > desktop-performance.log 2>&1
           fi
       - name: Archive tested desktop application
         run: |
@@ -303,6 +307,7 @@ jobs:
             discard.log
             zram.log
             desktop.log
+            desktop-performance.log
             package.log
             disk-runtime.log
             resource-limits.log
