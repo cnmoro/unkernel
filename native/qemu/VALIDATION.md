@@ -156,3 +156,7 @@ Electron's synthetic Mac shortcut does not deliver that release consistently.
 The storage preferences test passed application relaunch, canceled selection,
 an unavailable folder, explicit return to a temporary session, and preservation
 of the original folder contents. The two-boot guest integration also passed.
+The two-boot desktop test verified that XFCE's launcher process runs in
+`/home/user`, that storage is restored without reopening the folder picker,
+and that fullscreen, resize, sharing, persistence and disk growth still work.
+The packaged application's storage-preference test passed as well.
