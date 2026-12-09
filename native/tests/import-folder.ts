@@ -33,11 +33,11 @@ for (const scenario of ['valid', 'gap', 'truncated', 'range', 'existing', 'dupli
             assert.deepEqual([...Array(4)].map((_, i) => result[i * 4096]), [10, 0, 0, 30]);
             assert.deepEqual(await fs.readFile(path.join(source, `checkpoint-${cp}-0.kwc`)), before);
         } else if (scenario === 'source-change') {
-            // Keep changing the source while the async importer reads its blocks.
-            const file = path.join(source, 'disk.json');
-            let changed = false;
-            const timer = setInterval(() => { changed = !changed; void fs.writeFile(file, JSON.stringify({...manifest, uid: changed ? 'changed' : 'fixture'})).catch(() => {}); }, 1);
-            try {await assert.rejects(importFolder(source, destination));} finally {clearInterval(timer);}
+            // The preparation callback runs after the manifest was read, before
+            // publication. Change it there instead of racing a 1 ms timer.
+            await assert.rejects(importFolder(source, destination, async () => {
+                await fs.writeFile(path.join(source, 'disk.json'), JSON.stringify({...manifest, uid: 'changed'}));
+            }), /Source changed during import/);
         } else await assert.rejects(importFolder(source, destination));
         if (scenario === 'existing') assert.equal(await fs.readFile(destination, 'utf8'), 'preserve me');
         if (scenario !== 'valid' && scenario !== 'existing') await assert.rejects(fs.stat(destination));
