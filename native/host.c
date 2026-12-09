@@ -56,7 +56,14 @@ static volatile sig_atomic_t interrupted;
 static struct disk { int fd, ro; uint64_t size; } disks[16];
 static unsigned disk_count;
 
-static _Noreturn void fatal(const char *msg) { fprintf(stderr, "native: %s\n", msg); exit(255); }
+_Noreturn void native_process_exit(int code) {
+    // Serialize before entering the CRT's exit lock. Keep device ownership until
+    // process termination, so no CPU can poll or write devices being closed.
+    device_lock();
+    exit(code);
+}
+
+static _Noreturn void fatal(const char *msg) { fprintf(stderr, "native: %s\n", msg); native_process_exit(255); }
 static void *mem(uint64_t p, uint64_t n) {
     if (p > env.memory.size || n > env.memory.size - p) fatal("guest memory access out of bounds");
     return (void *)(env.memory.data + p);
@@ -92,8 +99,8 @@ void native_device_irq(uint32_t mask) {
 #endif
 #define now_ns native_clock
 static void check_stop(void) {
-    if (interrupted) exit(128 + interrupted);
-    if (deadline && now_ns(0) >= deadline) { fprintf(stderr, "native: timeout\n"); exit(124); }
+    if (interrupted) native_process_exit(128 + interrupted);
+    if (deadline && now_ns(0) >= deadline) { fprintf(stderr, "native: timeout\n"); native_process_exit(124); }
 }
 static void poll_network(void) {
 #ifdef KW_NATIVE_SMP
@@ -125,6 +132,7 @@ static void poll_network(void) {
 }
 #define input_ready native_input_ready
 static void cleanup(void) {
+    device_lock();
     int failed = 0;
 #ifdef KW_NATIVE_JIT
     if (jit_ready) jit_close();
@@ -208,7 +216,7 @@ static void secondary_entry(void *argument) {
     struct secondary s = *(struct secondary *)argument; free(argument); cpu_id = s.id;
     wasm_rt_init();
     int trap = wasm_rt_impl_try();
-    if (trap) {fprintf(stderr, "native: CPU %u trapped: %s\n", cpu_id, wasm_rt_strerror(trap)); exit(254);}
+    if (trap) {fprintf(stderr, "native: CPU %u trapped: %s\n", cpu_id, wasm_rt_strerror(trap)); native_process_exit(254);}
     wasm2c_kernel_instantiate(&kernel, &env, &host, &wasi);
 #ifdef KW_NATIVE_JIT
     if (use_jit) {
@@ -333,7 +341,7 @@ u32 w2c_wasi__snapshot__preview1_poll_oneoff(struct w2c_wasi__snapshot__preview1
     }
 }
 u32 w2c_wasi__snapshot__preview1_sched_yield(struct w2c_wasi__snapshot__preview1 *w) { check_stop(); poll_network(); return 0; }
-void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1 *w, u32 code) { fprintf(stderr, "native: guest exit %u\n", code); exit(code <= 255 ? code : 255); }
+void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1 *w, u32 code) { fprintf(stderr, "native: guest exit %u\n", code); native_process_exit(code <= 255 ? code : 255); }
 
 u32 w2c_unkernel_kw_host_jit_caps(struct w2c_unkernel *h) {
 #ifdef KW_NATIVE_JIT
@@ -474,7 +482,7 @@ static uint64_t number(const char *s) {
 static void open_disk(const char *path, int ro) {
     if (disk_count == 16) fatal("too many disks");
     uint64_t size; int fd = native_disk_open(path, ro, &size);
-    if (fd < 0) { perror(path); exit(1); }
+    if (fd < 0) { perror(path); native_process_exit(1); }
     disks[disk_count++] = (struct disk){fd, ro, size};
 }
 static int native_main(int argc, char **argv) {
@@ -583,7 +591,7 @@ static int native_main(int argc, char **argv) {
     if (!env.memory.data) fatal("cannot allocate guest memory");
     fprintf(stderr, "native: AOT kernel, %" PRIu64 " MiB, %u CPU(s)\n", mib, cpu_count);
     int trap = wasm_rt_impl_try();
-    if (trap) { fprintf(stderr, "native: trap: %s\n", wasm_rt_strerror(trap)); return 254; }
+    if (trap) { fprintf(stderr, "native: trap: %s\n", wasm_rt_strerror(trap)); native_process_exit(254); }
     wasm2c_kernel_instantiate(&kernel, &env, &host, &wasi);
 #ifdef KW_NATIVE_JIT
     if (use_jit) {
@@ -609,8 +617,8 @@ int wmain(int argc, wchar_t **wide_argv) {
     }
     int result = native_main(argc, argv);
     for (int i = 0; i < argc; i++) free(argv[i]); free(argv);
-    return result;
+    native_process_exit(result);
 }
 #else
-int main(int argc, char **argv) { return native_main(argc, argv); }
+int main(int argc, char **argv) { native_process_exit(native_main(argc, argv)); }
 #endif

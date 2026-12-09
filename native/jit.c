@@ -4,6 +4,7 @@
  * remains AOT C; only emitted, bounded CPU blocks enter Wasmtime. */
 #include "jit.h"
 #include "memory-limit.h"
+#include "platform.h"
 #include "kernel.h"
 #include <wasmtime.h>
 #include <stdio.h>
@@ -58,7 +59,7 @@ static uint64_t run(void *opaque, uint64_t x, uint64_t cpu, uint64_t irqp, uint6
     wasm_trap_t *trap = NULL;
     if (trace && (entered < 5 || entered % 1000000 == 0)) fprintf(stderr, "jit enter %llu: cpu=%llx budget=%llu\n", (unsigned long long)entered, (unsigned long long)cpu, (unsigned long long)budget);
     wasmtime_error_t *error = wasmtime_func_call_unchecked(s->context, &s->function, values, 4, &trap);
-    if (error || trap) {report(error, trap); exit(254);}
+    if (error || trap) {report(error, trap); native_process_exit(254);}
     if (trace && entered < 5) fprintf(stderr, "jit result %llx\n", (unsigned long long)values[0].i64);
     entered++; return values[0].i64;
 }

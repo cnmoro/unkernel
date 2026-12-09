@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdio.h>
 struct native_context { void *impl; };
+_Noreturn void native_process_exit(int code);
 uint64_t native_clock(int realtime);
 int native_random(void *out, size_t len);
 void native_console_open(void);

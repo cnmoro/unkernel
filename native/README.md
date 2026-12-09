@@ -139,7 +139,10 @@ padding; it does not prove sound from physical speakers. UP tests also wrote and
 verified 5 GiB in an 8 GiB guest, including pages above 4 GiB.
 Keyboard press/release and touchscreen coordinates/press/release also pass an
 end-to-end test reading the guest's evdev devices. The Windows Android SMP/JIT
-kernel passes its kernel suite under Wine.
+kernel passes its kernel suite under Wine. A real guest KMS modeset also checks
+RGBA quadrant pixels delivered to the host on Linux and Windows/Wine. That test
+powers off from CPU 1 and checks that device cleanup does not race CPU 0.
+Native shutdown serializes all CPUs before closing networking, bridge and disks.
 
 For Android SMP kernel tests, add `kw.smp=boot`; otherwise that kernel defers
 secondary CPUs until an idle period and a short test can finish on one CPU.
@@ -156,6 +159,10 @@ NATIVE_INITRD="$PWD/vendor/android-build/initramfs/base.cpio" node native/tests/
 NATIVE_EXE="$PWD/vendor/build/native/host-android-smp/unkernel-native-android" \
 NATIVE_CPUS=2 NATIVE_INITRD="$PWD/vendor/android-build/initramfs/base.cpio" \
 node native/tests/input.ts
+
+NATIVE_EXE="$PWD/vendor/build/native/host-android-smp/unkernel-native-android" \
+NATIVE_INITRD="$PWD/vendor/build/native/android-base/base.cpio" \
+node native/tests/gpu-scanout.ts
 
 NATIVE_EXE="$PWD/vendor/build/native/host-android-smp/unkernel-native-android" \
 NATIVE_CPUS=2 node native/tests/android.ts
