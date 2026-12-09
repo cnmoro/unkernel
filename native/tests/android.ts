@@ -14,7 +14,7 @@ const options = {
     executable: process.env.NATIVE_EXE ?? join(root, 'vendor/build/native/host-android/unkernel-native-android'),
     initrd: process.env.NATIVE_INITRD ?? join(root, 'vendor/android-build/initramfs/base.cpio'),
     distro: process.env.NATIVE_DISTRO ?? join(root, 'vendor/android-build/android/android.erofs'),
-    guest: 'android' as const, data, memoryMiB: 8192, cpus: Number(process.env.NATIVE_CPUS ?? 1), jit: true, timeout: 1200,
+    guest: 'android' as const, data, memoryMiB: 8192, cpus: Number(process.env.NATIVE_CPUS ?? 1), jit: true, timeout: 1800,
     onConsole: (text: string) => process.stdout.write(text), onLog: (text: string) => process.stderr.write(text),
 };
 let vm: NativeMachine | undefined;
@@ -38,13 +38,20 @@ try {
         const end = Date.now() + 900000;
         let complete = false;
         while (Date.now() < end) {
-            const state = await vm.exec('/system/bin/getprop', ['sys.boot_completed'], {user: 'root', signal: AbortSignal.timeout(120000)});
-            if (state.stdout.trim() === '1' && colors > 32) {complete = true; break;}
+            const state = await vm.exec('/system/bin/sh', ['-c', 'getprop sys.boot_completed; dumpsys activity activities | grep -E "(topResumedActivity|mResumedActivity)"'], {user: 'root', signal: AbortSignal.timeout(120000)});
+            if (state.stdout.startsWith('1\n') && /ResumedActivity.*com\.android\.launcher3/.test(state.stdout) && colors > 32) {complete = true; break;}
             console.log('ANDROID_BOOT_PROGRESS', {reboot, boot: state.stdout.trim(), colors});
             await new Promise(resolve => setTimeout(resolve, 10000));
         }
-        assert.ok(complete, 'Android must finish booting and draw a nonblank desktop');
+        assert.ok(complete, 'Android must finish booting and resume Launcher3, not just draw its starting screen');
         console.log('NATIVE_ANDROID_LAUNCHER_PASS', {reboot, colors});
+        const settings = await vm.exec('/system/bin/am', ['start', '-W', '-a', 'android.settings.SETTINGS'], {user: 'root', signal: AbortSignal.timeout(180000)});
+        assert.equal(settings.exitCode, 0, settings.stderr);
+        assert.match(settings.stdout, /Status: ok/);
+        const focused = await vm.exec('/system/bin/sh', ['-c', 'dumpsys activity activities | grep -E "(topResumedActivity|mResumedActivity)"'], {user: 'root', signal: AbortSignal.timeout(120000)});
+        assert.match(focused.stdout, /ResumedActivity.*com\.android\.settings/);
+        console.log('NATIVE_ANDROID_SETTINGS_PASS', {reboot});
+        await vm.exec('/system/bin/input', ['keyevent', '3'], {user: 'root', signal: AbortSignal.timeout(120000)});
         assert.equal(await vm.shutdown(), 0);
     }
     console.log('NATIVE_ANDROID_PERSISTENCE_PASS');

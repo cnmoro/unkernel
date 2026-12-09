@@ -41,6 +41,24 @@ const os = require('node:os');
             for (let i = 0; i < pixels.length; i += 64) colors.add((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2]);
             return colors.size > 32;
         }, {}, {timeout: 900000});
+        // The boot progress dialog is also colorful. Require the actual home activity.
+        const activityFile = path.join(folder, 'activity.txt');
+        async function waitActivity(packageName, timeout = 900000) {
+            const end = Date.now() + timeout;
+            while (Date.now() < end) {
+                await fs.rm(activityFile, {force: true});
+                await page.evaluate(() => window.nativeLinux.write('dumpsys activity activities | grep -E "(topResumedActivity|mResumedActivity)" > /mnt/folder1/activity.txt\r'));
+                await new Promise(resolve => setTimeout(resolve, 10000));
+                const state = await fs.readFile(activityFile, 'utf8').catch(() => '');
+                if (state.includes(packageName)) return;
+            }
+            throw new Error(`Android did not resume ${packageName}`);
+        }
+        await waitActivity('com.android.launcher3');
+        await page.evaluate(() => window.nativeLinux.write('am start -a android.settings.SETTINGS\r'));
+        await waitActivity('com.android.settings', 180000);
+        await page.locator('#android-home').click();
+        await waitActivity('com.android.launcher3', 180000);
         await page.screenshot({path: process.env.NATIVE_ANDROID_SCREENSHOT ?? path.join(folder, 'android.png')});
         await page.locator('#android-home').click();
         await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(1000, 900));
