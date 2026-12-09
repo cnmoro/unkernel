@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [feat/native-desktop]
-    paths: ['native/**', 'guest/base/**', '.github/workflows/native-desktop.yml']
+    paths: ['native/**', 'js/node/nodefs.ts', 'guest/base/**', '.github/workflows/native-desktop.yml']
 permissions:
   contents: read
 concurrency:
@@ -191,6 +191,7 @@ jobs:
           "$exe" --initrd "$PWD/native-input/assets/base-test.cpio" --memory 1024 --jit --append 'console=hvc0 rdinit=/usr/bin/kwtest' --timeout 180 > kwtest.log 2>&1
           grep -q 'kwtest: 0 failure(s)' kwtest.log
           node --test native/tests/import-folder.ts
+          node --test native/tests/nodefs.ts
           python -m unittest discover -s native/tests -p test_disk.py
           export NATIVE_EXE="$exe" NATIVE_INITRD="$PWD/native-input/assets/base.cpio" NATIVE_DISTRO="$PWD/native-input/assets/debian.erofs"
           if [ '${{ matrix.platform }}' = win32 ]; then
@@ -242,6 +243,15 @@ jobs:
           else
             node native/desktop/test.cjs > desktop.log 2>&1
           fi
+      - name: Archive tested desktop application
+        run: |
+          tar -czf 'native-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz' -C native-packages 'Unkernel Desktop-${{ matrix.platform }}-${{ matrix.arch }}'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-${{ matrix.platform }}-${{ matrix.arch }}-application
+          path: native-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz
+          compression-level: 0
+          retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
