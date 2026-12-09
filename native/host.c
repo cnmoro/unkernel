@@ -9,7 +9,8 @@
 #include "bridge.h"
 #ifdef KW_NATIVE_JIT
 #include "jit.h"
-static int use_jit, jit_ready;
+static int use_jit;
+static _Thread_local int jit_ready;
 #endif
 #include <errno.h>
 #include <inttypes.h>
@@ -185,6 +186,12 @@ static void secondary_entry(void *argument) {
     int trap = wasm_rt_impl_try();
     if (trap) {fprintf(stderr, "native: CPU %u trapped: %s\n", cpu_id, wasm_rt_strerror(trap)); exit(254);}
     wasm2c_kernel_instantiate(&kernel, &env, &host, &wasi);
+#ifdef KW_NATIVE_JIT
+    if (use_jit) {
+        if (jit_open(&env.memory, w2c_kernel_0x5F_indirect_function_table(&kernel))) fatal("secondary JIT initialization failed");
+        jit_ready = 1;
+    }
+#endif
     w2c_kernel_kw_secondary_entry(&kernel, s.idle);
     fatal("secondary kernel entry returned");
 }
@@ -306,7 +313,11 @@ void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1 
 
 u32 w2c_unkernel_kw_host_jit_caps(struct w2c_unkernel *h) {
 #ifdef KW_NATIVE_JIT
-    return jit_ready ? 49 : 0; /* available + generic instruction table + SIMD */
+    return jit_ready ? 49
+#ifdef KW_NATIVE_SMP
+        + 8 /* shared memory */
+#endif
+        : 0; /* available + generic instruction table + SIMD */
 #else
     return 0;
 #endif
@@ -408,6 +419,23 @@ static void open_disk(const char *path, int ro) {
     disks[disk_count++] = (struct disk){fd, ro, size};
 }
 static int native_main(int argc, char **argv) {
+    uint64_t max_mib = wasm2c_kernel_max_env_memory / 16;
+    if (max_mib > 262144) max_mib = 262144;
+    if (argc == 2 && !strcmp(argv[1], "--features")) {
+        printf("{\"jit\":%s,\"maxCpus\":%u,\"maxMemoryMiB\":%" PRIu64 "}\n",
+#ifdef KW_NATIVE_JIT
+            "true",
+#else
+            "false",
+#endif
+#ifdef KW_NATIVE_SMP
+            16u,
+#else
+            1u,
+#endif
+            max_mib);
+        return 0;
+    }
     uint64_t mib = 512, seconds = 0, grow_gib = 0; const char *initrd_path = NULL, *grow_path = NULL, *sparse_path = NULL;
     atexit(cleanup);
 #ifdef KW_NATIVE_NETWORK
@@ -466,7 +494,7 @@ static int native_main(int argc, char **argv) {
 #ifndef KW_NATIVE_SMP
     if (cpu_count != 1) fatal("multiple CPUs require an SMP runtime build");
 #endif
-    if (mib < 128 || mib > 262144 || seconds > 86400) fatal("memory or timeout outside supported range");
+    if (mib < 128 || mib > max_mib || seconds > 86400) fatal("memory or timeout outside supported range");
     if (initrd_path) {
         initrd = native_initrd_open(initrd_path); if (!initrd) { perror(initrd_path); return 1; }
         if (native_file_size(initrd, &initrd_size)) fatal("invalid initrd");
@@ -479,6 +507,9 @@ static int native_main(int argc, char **argv) {
     wasm_rt_init();
 #ifdef KW_NATIVE_SMP
     wasm_rt_allocate_memory_shared(&env.memory, mib * 16, mib * 16, true, 65536);
+#ifdef KW_NATIVE_JIT
+    if (use_jit && jit_shared_memory(&env.memory)) fatal("cannot allocate shared native JIT memory");
+#endif
 #else
     wasm_rt_allocate_memory(&env.memory, mib * 16, mib * 16, true, 65536);
 #endif

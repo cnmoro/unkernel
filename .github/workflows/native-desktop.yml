@@ -155,7 +155,7 @@ jobs:
           esac
           cmake -S native -B native-build "${args[@]}" -DWABT_ROOT="$PWD/vendor/src/wabt-native" -DKERNEL_C_DIR="$PWD/native-input/generated" -DWASMTIME_ROOT="$PWD/vendor/toolchain/wasmtime-${{ matrix.jit }}/wasmtime-v48.0.11-${{ matrix.jit }}-c-api" -DCMAKE_BUILD_TYPE=Release
           cmake --build native-build --parallel 4
-          cmake -S native -B native-build-smp "${args[@]}" -DWABT_ROOT="$PWD/vendor/src/wabt-native" -DKERNEL_C_DIR="$PWD/native-input/generated-smp" -DKW_NATIVE_SMP=ON -DCMAKE_BUILD_TYPE=Release
+          cmake -S native -B native-build-smp "${args[@]}" -DWABT_ROOT="$PWD/vendor/src/wabt-native" -DKERNEL_C_DIR="$PWD/native-input/generated-smp" -DKW_NATIVE_SMP=ON -DWASMTIME_ROOT="$PWD/vendor/toolchain/wasmtime-${{ matrix.jit }}/wasmtime-v48.0.11-${{ matrix.jit }}-c-api" -DCMAKE_BUILD_TYPE=Release
           cmake --build native-build-smp --parallel 4
           if [ '${{ matrix.platform }}' = win32 ]; then
             for dll in libslirp-0 libglib-2.0-0 libintl-8 libpcre2-8-0 libiconv-2; do cp "vendor/toolchain/native-windows/mingw64/bin/$dll.dll" native-build/; cp "vendor/toolchain/native-windows/mingw64/bin/$dll.dll" native-build-smp/; done
@@ -176,9 +176,9 @@ jobs:
           node native/tests/integration.ts > integration.log 2>&1
           smp="$PWD/native-build-smp/unkernel-native"
           if [ '${{ matrix.platform }}' = win32 ]; then smp="$(cygpath -m "$smp.exe")"; fi
-          "$smp" --initrd "$PWD/native-input/assets/base-test.cpio" --memory 1024 --cpus 2 --append 'console=hvc0 rdinit=/usr/bin/kwtest' --timeout 180 > kwtest-smp.log 2>&1
+          "$smp" --initrd "$PWD/native-input/assets/base-test.cpio" --memory 1024 --cpus 2 --jit --append 'console=hvc0 rdinit=/usr/bin/kwtest' --timeout 180 > kwtest-smp.log 2>&1
           grep -q 'kwtest: 0 failure(s)' kwtest-smp.log
-          export NATIVE_EXE="$smp" NATIVE_CPUS=2
+          export NATIVE_EXE="$smp" NATIVE_CPUS=2 NATIVE_JIT=1
           node native/tests/integration.ts > integration-smp.log 2>&1
           export NATIVE_TEMPLATE="$PWD/native-input/assets/kwdata.kwsparse.gz" PYTHON=python
           if [ '${{ matrix.platform }}' = win32 ]; then NATIVE_TEMPLATE=$(cygpath -m "$NATIVE_TEMPLATE"); fi

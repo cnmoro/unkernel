@@ -9,9 +9,8 @@ The Memory64 kernel is converted ahead of time to C with pinned WABT 1.0.39 and
 compiled to a native executable. WebAssembly is a build intermediate. ARM64 user
 instructions use an AOT interpreter and an optional native Cranelift JIT. This is
 not hardware virtualization: an x86 Windows PC still emulates ARM64 instructions.
-The single-CPU runtime supports JIT. A separate experimental SMP runtime supports
-up to 16 CPUs using the interpreter; native SMP JIT and the separate Android ABI
-are not yet implemented.
+Both single-CPU and experimental SMP runtimes support the interpreter and optional
+JIT, with up to 16 CPUs. The separate native Android ABI is not yet implemented.
 
 ## Build the runtime
 
@@ -68,7 +67,8 @@ The Windows import library is `lib/wasmtime.dll.lib`, not the static `.lib`.
 
 Linux and Windows/Wine kernel tests passed with native JIT; the 5 GiB allocation
 test also passed with JIT. Kernel-suite timing is not a desktop benchmark. The desktop exposes JIT as an
-experimental opt-in for a single CPU.
+experimental opt-in. SMP uses one Wasmtime-owned shared memory allocation for
+the AOT kernel and every CPU's JIT stores, with per-CPU function tables.
 Cranelift compilation and host-call overhead still need workload tuning; do not
 assume all applications are faster. `KW_NATIVE_JIT_TRACE=1` logs compilation and
 call samples for diagnosis. Wasmtime is pinned to 48.0.11 with its Apache-2.0
@@ -108,7 +108,9 @@ KW_NATIVE_RESOURCES=/absolute/path/to/assets npm start
 
 Optionally include the SMP executable as `unkernel-native-smp` (with `.exe` on
 Windows) in that directory to enable the CPU selector. Packaging accepts its
-source path through `KW_NATIVE_SMP_RUNTIME`. Multiple CPUs currently disable JIT.
+source path through `KW_NATIVE_SMP_RUNTIME`. Build both executables with
+`WASMTIME_ROOT` to offer JIT with either CPU configuration. The window queries
+`--features` from each executable to discover its actual limits and JIT support.
 
 Choose RAM, CPUs and disk capacity, optionally select a storage folder, and start
 Debian. The application creates `unkernel-native-data.img` there. Reopening the
@@ -252,7 +254,7 @@ in `free` is not considered sufficient validation.
 | 4. Debian/systemd, then SMP | Linux 2/4-CPU kernel tests pass; 2-CPU systemd/network/desktop tests pass; Windows/Wine 2-CPU kernel tests pass; real Windows/Mac SMP pending |
 | 5. Persistent disk, import, growth | Importer tests and Linux forced-kill/reboot recovery pass |
 | 6. Local networking and mapped folders | HTTPS and folder tests pass; Tailscale installation/daemon startup pass on Linux; authenticated tailnet traffic pending |
-| 7. Native JIT | Cranelift backend implemented; kernel and high-memory checks pass; performance tuning in progress |
+| 7. Native JIT | UP and SMP implemented; Linux 2/4-CPU and Windows/Wine 2-CPU kernel tests pass; 5 GiB allocation verified with shared JIT memory; tuning in progress |
 | 8. Desktop window | Terminal/graphical session, resize, sharing, reboot and 8→12 GiB growth pass on Linux |
 | 9. Windows/macOS delivery | Windows cross-build/Wine tested; real Windows/Mac validation pending |
 | 10. Native Android | Pending; separate ABI and graphics host required |

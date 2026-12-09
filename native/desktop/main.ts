@@ -19,7 +19,8 @@ const root = path.resolve(__dirname, '../../..');
 const resources = process.env.KW_NATIVE_RESOURCES ?? path.join(process.resourcesPath, 'native');
 const executable = path.join(resources, process.platform === 'win32' ? 'unkernel-native.exe' : 'unkernel-native');
 const smpExecutable = path.join(resources, process.platform === 'win32' ? 'unkernel-native-smp.exe' : 'unkernel-native-smp');
-const hasJit = existsSync(path.join(resources, process.platform === 'win32' ? 'wasmtime.dll' : process.platform === 'darwin' ? 'libwasmtime.dylib' : 'libwasmtime.so'));
+let hasJit = false, hasSmpJit = false, maxCpus = 1;
+let featuresPromise: Promise<void> | undefined;
 const initrd = path.join(resources, 'base.cpio');
 const distro = path.join(resources, 'debian.erofs');
 const template = path.join(resources, 'kwdata.kwsparse.gz');
@@ -30,9 +31,29 @@ let storage: string | undefined;
 let booting = false, closing = false;
 let vnc: WebSocketServer | undefined;
 let bootLog = '';
-const maxMemory = Math.max(512, Math.min(262144, Math.floor(os.totalmem() / 1048576) - 2048));
+let maxMemory = Math.max(512, Math.min(262144, Math.floor(os.totalmem() / 1048576) - 2048));
+async function loadFeatures() {
+    featuresPromise ??= (async () => {
+        const read = async (file: string) => {
+            const output = await run(file, ['--features'], {windowsHide: true, timeout: 10000, maxBuffer: 65536});
+            const info = JSON.parse(output.stdout);
+            if (typeof info.jit !== 'boolean' || !Number.isInteger(info.maxCpus) || info.maxCpus < 1 || info.maxCpus > 16 || !Number.isInteger(info.maxMemoryMiB) || info.maxMemoryMiB < 128 || info.maxMemoryMiB > 262144) throw new Error('Invalid native runtime capabilities');
+            return info;
+        };
+        const up = await read(executable); hasJit = up.jit;
+        maxMemory = Math.min(maxMemory, up.maxMemoryMiB);
+        if (existsSync(smpExecutable)) {
+            try {
+                const smp = await read(smpExecutable);
+                maxCpus = Math.min(smp.maxCpus, os.availableParallelism()); hasSmpJit = smp.jit;
+                maxMemory = Math.min(maxMemory, smp.maxMemoryMiB);
+            } catch (error) {report(`Multicore runtime unavailable: ${error}\n`);}
+        }
+    })();
+    return featuresPromise;
+}
 async function prepareFile(file: string) {
-    if (process.platform === 'win32') await run(executable, ['--sparse-file', file]);
+    if (process.platform === 'win32') await run(executable, ['--sparse-file', file], {windowsHide: true});
 }
 
 async function dataDisk(gib: number) {
@@ -58,7 +79,7 @@ async function dataDisk(gib: number) {
         } finally { await file.close().catch(() => {}); await fs.unlink(temporary).catch(() => {}); }
     }
     const stat = await fs.stat(destination);
-    if (gib * 1024 ** 3 > stat.size) await run(executable, ['--grow-disk', destination, '--size-gib', String(gib)]);
+    if (gib * 1024 ** 3 > stat.size) await run(executable, ['--grow-disk', destination, '--size-gib', String(gib)], {windowsHide: true});
     return destination;
 }
 function trusted(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
@@ -127,7 +148,12 @@ async function main() {
             void dialog.showMessageBox(window, {type: 'error', message: 'Debian did not shut down cleanly.', detail: 'The window is staying open so you can inspect the terminal and retry.', buttons: ['OK']});
         });
     });
-    ipcMain.handle('info', event => {trusted(event); return {maxMemory, hasJit, maxCpus: existsSync(smpExecutable) ? Math.min(16, os.availableParallelism()) : 1, memory: Math.min(4096, Math.floor(maxMemory / 2)), ready: [executable, initrd, distro, template].every(existsSync), resources, root};});
+    ipcMain.handle('info', async event => {
+        trusted(event);
+        const ready = [executable, initrd, distro, template].every(existsSync);
+        if (ready) await loadFeatures();
+        return {maxMemory, hasJit, hasSmpJit, maxCpus, memory: Math.min(4096, Math.floor(maxMemory / 2)), ready, resources, root};
+    });
     ipcMain.handle('diagnostics', async event => {
         trusted(event);
         const selected = await dialog.showSaveDialog(window, {title: 'Export diagnostics (includes boot log and local paths)', defaultPath: 'unkernel-diagnostics.json', filters: [{name: 'JSON', extensions: ['json']}]});
@@ -155,16 +181,17 @@ async function main() {
     });
     ipcMain.handle('boot', async (event, options) => {
         trusted(event); if (vm || booting) throw new Error('Debian is already running');
+        await loadFeatures();
         const memory = options?.memory, gib = options?.diskGiB;
         const cpus = options?.cpus ?? 1;
         const jit = options?.jit ?? false;
-        if (typeof jit !== 'boolean' || (jit && (!hasJit || cpus !== 1))) throw new Error('JIT requires the single-CPU JIT runtime');
+        if (typeof jit !== 'boolean' || (jit && !(cpus === 1 ? hasJit : hasSmpJit))) throw new Error('This runtime was built without JIT support');
         if (!Number.isInteger(memory) || memory < 512 || memory > maxMemory || !Number.isInteger(gib) || gib < 4 || gib > 1024) throw new Error('Invalid memory or disk size');
-        if (!Number.isInteger(cpus) || cpus < 1 || cpus > Math.min(16, os.availableParallelism()) || (cpus > 1 && !existsSync(smpExecutable))) throw new Error('Requested CPU configuration is unavailable');
+        if (!Number.isInteger(cpus) || cpus < 1 || cpus > maxCpus || (cpus > 1 && !existsSync(smpExecutable))) throw new Error('Requested CPU configuration is unavailable');
         booting = true;
         try {
             const data = await dataDisk(gib);
-            const current = await NativeMachine.start({executable: cpus > 1 ? smpExecutable : executable, initrd, distro, data, memoryMiB: memory, cpus, jit: cpus === 1 && hasJit ? jit : undefined,
+            const current = await NativeMachine.start({executable: cpus > 1 ? smpExecutable : executable, initrd, distro, data, memoryMiB: memory, cpus, jit: jit ? true : undefined,
                 onConsole: report, onLog: report}); vm = current;
             void current.exited.then(code => { if (vm === current) vm = undefined; terminal = undefined; vnc?.close(); if (!window.isDestroyed()) window.webContents.send('exit', code); });
             await current.ready(); terminal = await current.terminal();

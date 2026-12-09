@@ -6,14 +6,14 @@ import { resolve } from 'node:path';
 import { NativeMachine } from '../machine.ts';
 const root = resolve(import.meta.dirname, '../..');
 const cpus = Number(process.env.NATIVE_CPUS ?? 1);
-const jit = cpus === 1 && process.env.NATIVE_JIT !== '0';
+const jit = process.env.NATIVE_JIT === '1' || (cpus === 1 && process.env.NATIVE_JIT !== '0');
 const start = performance.now();
 const vm = await NativeMachine.start({
     executable: process.env.NATIVE_EXE ?? resolve(root, 'vendor/build/native/host/unkernel-native'),
     initrd: process.env.NATIVE_INITRD ?? resolve(root, 'vendor/build/initramfs/base.cpio'),
     distro: process.env.NATIVE_DISTRO ?? resolve(root, 'vendor/build/distro/debian.erofs'),
     memoryMiB: 4096, cpus, timeout: 600,
-    jit: cpus === 1 ? jit : undefined,
+    jit: jit ? true : undefined,
     onLog: text => process.stderr.write(text),
 });
 const measurements: Record<string, unknown> = {executable: process.env.NATIVE_EXE, cpus, jit};

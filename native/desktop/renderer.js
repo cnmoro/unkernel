@@ -54,8 +54,9 @@ $('shutdown').onclick = async () => {try {$('status').textContent = 'Shutting do
 api.info().then(info => {
     $('memory').max = info.maxMemory; $('memory').value = info.memory;
     $('jit').disabled = !info.hasJit;
-    $('cpus').onchange = () => {$('jit').disabled = !info.hasJit || Number($('cpus').value) !== 1; if ($('jit').disabled) $('jit').checked = false;};
+    $('cpus').onchange = () => {$('jit').disabled = !(Number($('cpus').value) === 1 ? info.hasJit : info.hasSmpJit); if ($('jit').disabled) $('jit').checked = false;};
     $('cpus').max = info.maxCpus; $('cpus').disabled = info.maxCpus === 1;
-    if (!info.ready) { $('boot').disabled = true; error(`Runtime assets are missing in ${info.resources}`); }
+    $('boot').disabled = !info.ready;
+    if (!info.ready) { error(`Runtime assets are missing in ${info.resources}`); }
     size();
-}).catch(error);
+}).catch(e => {$('boot').disabled = true; error(e);});

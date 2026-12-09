@@ -16,11 +16,14 @@ struct slot {
 };
 static wasm_engine_t *engine;
 static wasmtime_module_t *memory_module;
-static wasm_rt_memory_t *memory;
-static wasm_rt_funcref_table_t *table;
-static struct slot **slots;
-static uint64_t compiled, entered, failed;
-static int trace;
+#ifdef KW_NATIVE_SMP
+static wasmtime_sharedmemory_t *shared_memory;
+#endif
+static _Thread_local jit_memory_t *memory;
+static _Thread_local wasm_rt_funcref_table_t *table;
+static _Thread_local struct slot **slots;
+static _Thread_local uint64_t compiled, entered, failed;
+static _Thread_local int trace;
 static wasm_trap_t *generic(void *env, wasmtime_caller_t *caller, const wasmtime_val_t *args, size_t nargs, wasmtime_val_t *results, size_t nresults) {
     wasm_rt_funcref_t *ref = env;
     uint64_t (*fn)(void *, uint64_t, uint64_t, uint64_t, uint64_t) = (void *)ref->func;
@@ -34,6 +37,7 @@ static void report(wasmtime_error_t *error, wasm_trap_t *trap) {
     else {wasm_trap_message(trap, &text); wasm_trap_delete(trap);}
     fprintf(stderr, "native jit: %.*s\n", (int)text.size, text.data); wasm_name_delete(&text);
 }
+#ifndef KW_NATIVE_SMP
 static uint8_t *get_memory(void *env, size_t *size, size_t *capacity) {
     wasm_rt_memory_t *m = env; *size = m->size; *capacity = m->size; return m->data;
 }
@@ -46,6 +50,7 @@ static wasmtime_error_t *new_memory(void *env, const wasm_memorytype_t *type, si
     *out = (wasmtime_linear_memory_t){.env = m, .get_memory = get_memory, .grow_memory = grow_memory};
     return NULL;
 }
+#endif
 static uint64_t run(void *opaque, uint64_t x, uint64_t cpu, uint64_t irqp, uint64_t budget) {
     struct slot *s = opaque;
     wasmtime_val_raw_t values[4] = {{.i64 = x}, {.i64 = cpu}, {.i64 = irqp}, {.i64 = budget}};
@@ -56,9 +61,7 @@ static uint64_t run(void *opaque, uint64_t x, uint64_t cpu, uint64_t irqp, uint6
     if (trace && entered < 5) fprintf(stderr, "jit result %llx\n", (unsigned long long)values[0].i64);
     entered++; return values[0].i64;
 }
-int jit_open(wasm_rt_memory_t *m, wasm_rt_funcref_table_t *t) {
-    trace = getenv("KW_NATIVE_JIT_TRACE") != NULL;
-    memory = m; table = t;
+static int create_engine(jit_memory_t *m) {
     wasm_config_t *config = wasm_config_new();
     wasmtime_config_wasm_memory64_set(config, true);
     wasmtime_config_memory_reservation_set(config, 0);
@@ -67,15 +70,52 @@ int jit_open(wasm_rt_memory_t *m, wasm_rt_funcref_table_t *t) {
     wasmtime_config_memory_init_cow_set(config, false);
     wasmtime_config_signals_based_traps_set(config, false);
     wasmtime_config_cranelift_opt_level_set(config, WASMTIME_OPT_LEVEL_SPEED);
+#ifdef KW_NATIVE_SMP
+    wasmtime_config_wasm_threads_set(config, true);
+    wasmtime_config_shared_memory_set(config, true);
+#else
     wasmtime_memory_creator_t creator = {.env = m, .new_memory = new_memory};
     wasmtime_config_host_memory_creator_set(config, &creator);
+#endif
     engine = wasm_engine_new_with_config(config);
+    return engine ? 0 : -1;
+}
+#ifdef KW_NATIVE_SMP
+int jit_shared_memory(jit_memory_t *m) {
+    // Before kernel instantiation, give both AOT C and every JIT store the
+    // same Wasmtime-owned shared allocation. It never grows or moves. WABT's
+    // allocator is calloc in this build; its metadata/lock remain initialized.
+    if (create_engine(m)) return -1;
+    wasm_memorytype_t *type = NULL;
+    wasmtime_error_t *error = wasmtime_memorytype_new(m->pages, true, m->pages, true, true, 16, &type);
+    if (!error) error = wasmtime_sharedmemory_new(engine, type, &shared_memory);
+    if (type) wasm_memorytype_delete(type);
+    if (error) {report(error, NULL); return -1;}
+    if (wasmtime_sharedmemory_data_size(shared_memory) != m->size) return -1;
+    free((void *)m->data);
+    m->data = (_Atomic volatile uint8_t *)wasmtime_sharedmemory_data(shared_memory);
+    m->data_end = m->data + m->size;
+    return 0;
+}
+#endif
+int jit_open(jit_memory_t *m, wasm_rt_funcref_table_t *t) {
+    trace = getenv("KW_NATIVE_JIT_TRACE") != NULL;
+    memory = m; table = t;
+#ifndef KW_NATIVE_SMP
+    if (create_engine(m)) return -1;
+#endif
     slots = calloc(t->size, sizeof(*slots));
     if (!engine || !slots) {jit_close(); return -1;}
+    // CPU 0 initializes the engine/module before any secondary is started.
+    if (memory_module) return 0;
     // Wasmtime 48's host Memory::new bypasses the configured memory creator.
     // A tiny module-defined memory goes through it. No data segments are used.
     char wat[256];
+#ifdef KW_NATIVE_SMP
+    int len = snprintf(wat, sizeof(wat), "(module (table (export \"table\") i64 %llu funcref))", (unsigned long long)t->size);
+#else
     int len = snprintf(wat, sizeof(wat), "(module (memory (export \"memory\") i64 %llu %llu) (table (export \"table\") i64 %llu funcref))", (unsigned long long)(m->size / 65536), (unsigned long long)(m->size / 65536), (unsigned long long)t->size);
+#endif
     wasm_byte_vec_t code;
     wasmtime_error_t *error = wasmtime_wat2wasm(wat, len, &code);
     if (error) {report(error, NULL); jit_close(); return -1;}
@@ -88,7 +128,6 @@ int jit_compile(const void *bytes, size_t length, uint32_t index) {
     if (!engine || !index || index >= table->size || !table->data[index].func || !length || length > 1024 * 1024) return -1;
     struct slot *s = calloc(1, sizeof(*s));
     wasmtime_module_t *module = NULL;
-    wasm_memorytype_t *type = NULL;
     wasm_trap_t *trap = NULL;
     if (!s) return -1;
     wasmtime_error_t *error = wasmtime_module_new(engine, bytes, length, &module);
@@ -111,12 +150,20 @@ int jit_compile(const void *bytes, size_t length, uint32_t index) {
     error = wasmtime_instance_new(s->context, memory_module, NULL, 0, &memory_instance, &trap);
     if (error || trap) goto fail;
     wasmtime_extern_t imported[2];
+#ifdef KW_NATIVE_SMP
+    imported[0].kind = WASMTIME_EXTERN_SHAREDMEMORY;
+    imported[0].of.sharedmemory = shared_memory;
+    if (wasmtime_sharedmemory_data(shared_memory) != (uint8_t *)memory->data || wasmtime_sharedmemory_data_size(shared_memory) != memory->size) {
+        error = wasmtime_error_new("JIT memory is not the shared native guest memory"); goto fail;
+    }
+#else
     if (!wasmtime_instance_export_get(s->context, &memory_instance, "memory", 6, &imported[0]) || imported[0].kind != WASMTIME_EXTERN_MEMORY) {
         error = wasmtime_error_new("missing native JIT memory export"); goto fail;
     }
     if (wasmtime_memory_data(s->context, &imported[0].of.memory) != memory->data || wasmtime_memory_data_size(s->context, &imported[0].of.memory) != memory->size) {
         error = wasmtime_error_new("JIT memory is not the native guest memory"); goto fail;
     }
+#endif
     if (import_count == 2) {
         if (!wasmtime_instance_export_get(s->context, &memory_instance, "table", 5, &imported[1]) || imported[1].kind != WASMTIME_EXTERN_TABLE) {error = wasmtime_error_new("missing JIT table"); goto fail;}
         wasm_valtype_t *p[4] = {wasm_valtype_new_i64(), wasm_valtype_new_i64(), wasm_valtype_new_i64(), wasm_valtype_new_i64()};
@@ -159,7 +206,6 @@ int jit_compile(const void *bytes, size_t length, uint32_t index) {
 fail:
     failed++; if (failed <= 5 && (error || trap)) report(error, trap);
     else {if (error) wasmtime_error_delete(error); if (trap) wasm_trap_delete(trap);}
-    if (type) wasm_memorytype_delete(type);
     if (module) wasmtime_module_delete(module);
     if (s->store) wasmtime_store_delete(s->store);
     free(s); return -1;
@@ -171,7 +217,11 @@ void jit_free(uint32_t index) {
 }
 void jit_close(void) {
     if (slots) {for (uint32_t i = 0; i < table->size; i++) jit_free(i); free(slots); slots = NULL;}
+#ifndef KW_NATIVE_SMP
     if (memory_module) {wasmtime_module_delete(memory_module); memory_module = NULL;}
     if (engine) {wasm_engine_delete(engine); engine = NULL;}
-    fprintf(stderr, "native jit: %llu compiled, %llu calls, %llu failures\n", (unsigned long long)compiled, (unsigned long long)entered, (unsigned long long)failed);
+#endif
+    // Shared engine/memory outlive all CPU threads and are released at process
+    // exit. Never free the shared allocation during another CPU's execution.
+    fprintf(stderr, "native jit (exiting CPU): %llu compiled, %llu calls, %llu failures\n", (unsigned long long)compiled, (unsigned long long)entered, (unsigned long long)failed);
 }

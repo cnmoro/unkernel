@@ -16,7 +16,8 @@ const options = {
     executable: process.env.NATIVE_EXE ?? join(root, 'vendor/build/native/host/unkernel-native'),
     initrd: process.env.NATIVE_INITRD ?? join(root, 'vendor/build/initramfs/base.cpio'),
     distro: process.env.NATIVE_DISTRO ?? join(root, 'vendor/build/distro/debian.erofs'),
-    data, memoryMiB: 2048, cpus: Number(process.env.NATIVE_CPUS ?? 1), timeout: 180,
+    data, memoryMiB: 2048, cpus: Number(process.env.NATIVE_CPUS ?? 1),
+    jit: process.env.NATIVE_JIT === '1' ? true : undefined, timeout: 180,
     onConsole: (text: string) => process.stdout.write(text),
     onLog: (text: string) => process.stderr.write(text),
 };
