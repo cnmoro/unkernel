@@ -8,6 +8,7 @@ import {once} from 'node:events';
 import {createHash} from 'node:crypto';
 import {NativeMachine} from '../machine.ts';
 import {tapAdapters} from '../desktop/network.ts';
+import {tapDhcp} from './tap-dhcp.ts';
 if (process.platform !== 'win32' || !process.env.NATIVE_TAP) throw new Error('Use the isolated Windows TAP CI helper');
 assert.ok((await tapAdapters()).some(a => a.guid.toLowerCase() === process.env.NATIVE_TAP!.toLowerCase()));
 const payload = Buffer.alloc(1024 * 1024);
@@ -24,15 +25,28 @@ const server = createServer(async (req, res) => {
 });
 server.listen(0, '192.0.2.1'); await once(server, 'listening');
 const address = server.address(); if (!address || typeof address === 'string') throw new Error('No test server');
+const dhcp = process.env.NATIVE_TAP_DHCP === '1' ? await tapDhcp() : undefined;
+let bootLog = '';
 const vm = await NativeMachine.start({executable: process.env.NATIVE_EXE!, initrd: process.env.NATIVE_INITRD!, distro: process.env.NATIVE_DISTRO!,
-    tap: process.env.NATIVE_TAP, memoryMiB: 2048, timeout: 180, onLog: s => process.stderr.write(s)});
+    tap: process.env.NATIVE_TAP, memoryMiB: 2048, timeout: 180, onLog: s => {
+        process.stderr.write(s); bootLog = (bootLog + s).slice(-4096);
+        const mac = bootLog.match(/guest MAC ([0-9a-f:]{17});/);
+        if (mac && dhcp) dhcp.state.mac = mac[1]!.replaceAll(':', '');
+    }});
 try {
     await vm.ready(); await vm.lanDhcp();
     let r = await vm.exec('/bin/systemctl', ['is-active', 'unkernel-lan-dhcp'], {user: 'root'});
     assert.equal(r.stdout.trim(), 'active');
+    if (!dhcp) {
     await vm.exec('/bin/systemctl', ['stop', 'unkernel-lan-dhcp'], {user: 'root'});
     r = await vm.exec('/bin/sh', ['-ec', 'ip addr flush dev eth0; ip addr add 192.0.2.2/24 dev eth0; ip link set eth0 up; ip -4 addr show eth0'], {user: 'root'});
     assert.equal(r.exitCode, 0, r.stderr); assert.match(r.stdout, /192\.0\.2\.2\/24/);
+    } else {
+        const end = Date.now() + 30000;
+        do {r = await vm.exec('/bin/sh', ['-c', 'ip -4 addr show eth0; ip route']); if (r.stdout.includes('192.0.2.2/24') && r.stdout.includes('default via 192.0.2.1')) break; await new Promise(r => setTimeout(r, 250));} while (Date.now() < end);
+        assert.match(r.stdout, /192\.0\.2\.2\/24/); assert.match(r.stdout, /default via 192\.0\.2\.1/);
+        console.log('TAP_DHCP_ROUTER_LEASE_PASS');
+    }
     r = await vm.exec('/usr/bin/curl', ['-fsS', '--max-time', '45', `http://192.0.2.1:${address.port}/`, '-o', '/tmp/tap-transfer']);
     assert.equal(r.exitCode, 0, r.stderr);
     r = await vm.exec('/usr/bin/sha256sum', ['/tmp/tap-transfer']);
@@ -40,5 +54,11 @@ try {
     r = await vm.exec('/usr/bin/curl', ['-fsS', '--max-time', '45', '--data-binary', '@/tmp/tap-transfer', `http://192.0.2.1:${address.port}/`]);
     assert.equal(r.exitCode, 0, r.stderr); assert.equal(r.stdout, expected); assert.equal(uploaded, expected);
     console.log('TAP_REAL_DRIVER_ARP_TCP_UPLOAD_DOWNLOAD_PASS');
+    if (dhcp) {
+        const end = Date.now() + 20000;
+        while (!dhcp.state.renewals && Date.now() < end) await new Promise(r => setTimeout(r, 250));
+        assert.ok(dhcp.state.renewals > 0, 'The long-running DHCP client must renew the router lease');
+        console.log('TAP_DHCP_RENEWAL_PASS', JSON.stringify(dhcp.state));
+    }
     assert.equal(await vm.shutdown(), 0);
-} finally {if (vm.child.exitCode === null) vm.child.kill(); server.closeAllConnections(); server.close();}
+} finally {if (vm.child.exitCode === null) vm.child.kill(); server.closeAllConnections(); server.close(); dhcp?.close();}
