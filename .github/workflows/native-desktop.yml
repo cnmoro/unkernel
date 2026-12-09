@@ -61,6 +61,8 @@ jobs:
       - name: Check restored kernel toolchain
         if: steps.toolchain-cache.outputs.cache-hit == 'true'
         run: |
+          source kernel/tools/env.sh
+          use_real_host_tools
           test -x vendor/toolchain/bin/clang
           vendor/toolchain/bin/wasm-ld --version
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
