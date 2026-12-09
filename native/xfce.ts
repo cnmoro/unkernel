@@ -21,3 +21,21 @@ while time.monotonic() < end:
     time.sleep(.2)
 raise RuntimeError('The XFCE session bus did not become ready')
 `;
+
+// A service-local bind mount prevents xfdesktop from starting even from a
+// previously saved session. The installed binary and saved user settings stay
+// intact; the override exists only in /run and is removed for full desktops.
+export const prepareBackground = String.raw`
+import pathlib, sys
+root = pathlib.Path('/run/unkernel-native-desktop')
+root.mkdir(exist_ok=True)
+wrapper = root / 'xfdesktop'
+wrapper.write_text("#!/bin/sh\nexec /usr/bin/xsetroot -solid '#203041'\n")
+wrapper.chmod(0o755)
+dropin = pathlib.Path('/run/systemd/system/kw-desktop.service.d/native-background.conf')
+dropin.parent.mkdir(parents=True, exist_ok=True)
+if sys.argv[1] == 'true':
+    dropin.write_text('[Service]\nBindReadOnlyPaths=/run/unkernel-native-desktop/xfdesktop:/usr/bin/xfdesktop\n')
+else:
+    dropin.unlink(missing_ok=True)
+`;

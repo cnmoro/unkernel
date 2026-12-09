@@ -13,6 +13,14 @@ are not clipboard transfers; use **Share a folder** for files. Clipboard text is
 limited to 1 MiB, host reads occur while the desktop window is focused, and X11
 PRIMARY selection remains separate from the clipboard.
 
+**Simple desktop background**, enabled by default, replaces the XFCE desktop
+manager with a solid root background. The panel, windows and Thunar remain;
+desktop icons and wallpaper are unavailable in this mode. This addresses a
+reported Windows case where trails appeared after xfdesktop started and vanished
+when it exited. Clear the option before boot for the full desktop. A temporary
+systemd service bind mount applies the choice even to restored sessions, without
+changing installed binaries or the user's saved XFCE configuration.
+
 **Lightweight window dragging**, enabled by default, moves/resizes an outline and
 redraws the window contents on release. Clear it before starting the desktop to
 move live contents instead. Native sessions also disable XFCE compositing, even
@@ -60,7 +68,8 @@ set it to **Allowed** during administrator setup. The native CLI accepts `--tap 
 this option cannot be combined with NAT `--forward` rules.
 
 The TAP integration check uses a real Windows driver and a dedicated isolated
-adapter, including ARP and a 1 MiB TCP upload/download. It does not bridge the CI
+adapter, including DHCP assignment/renewal, ARP and a 1 MiB TCP upload/download.
+These passed on Windows Server 2025 on 2026-12-09. It does not bridge the CI
 machine's physical NIC or prove DHCP interoperability with every consumer router.
 
 The Memory64 kernel is converted ahead of time to C with pinned WABT 1.0.39 and

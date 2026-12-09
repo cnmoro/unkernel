@@ -6,6 +6,7 @@ import ctypes as c
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 folder = Path(sys.argv[1])
@@ -41,8 +42,6 @@ select_text = bind(gtk, 'gtk_editable_select_region', None, [ptr, integer, integ
 focus = bind(gtk, 'gtk_widget_grab_focus', None, [ptr])
 present = bind(gtk, 'gtk_window_present', None, [ptr])
 set_text(entry, b'initial guest text')
-bind(gtk, 'gtk_widget_show_all', None, [ptr])(window)
-focus(entry)
 
 # Query actual client and xfwm4 frame geometry from X11.
 display = bind(x, 'XOpenDisplay', ptr, [c.c_char_p])(None)
@@ -53,6 +52,29 @@ translate = bind(x, 'XTranslateCoordinates', integer, [ptr, ulong, ulong, intege
 geometry = bind(x, 'XGetGeometry', integer, [ptr, ulong, c.POINTER(ulong), c.POINTER(integer), c.POINTER(integer), c.POINTER(uint), c.POINTER(uint), c.POINTER(uint), c.POINTER(uint)])
 atom = bind(x, 'XInternAtom', ulong, [ptr, c.c_char_p, integer])
 owner = bind(x, 'XGetSelectionOwner', ulong, [ptr, ulong])
+get_property = bind(x, 'XGetWindowProperty', integer, [ptr, ulong, ulong, c.c_long, c.c_long, integer, ulong, c.POINTER(ulong), c.POINTER(integer), c.POINTER(ulong), c.POINTER(ulong), c.POINTER(ptr)])
+def property_values(win, name):
+    actual, count, remaining = ulong(), ulong(), ulong()
+    fmt, data = integer(), ptr()
+    get_property(display, win, atom(display, name, 0), 0, 4096, 0, 0, c.byref(actual), c.byref(fmt), c.byref(count), c.byref(remaining), c.byref(data))
+    result = list(c.cast(data, c.POINTER(ulong))[:count.value]) if data and fmt.value == 32 else []
+    if data: bind(x, 'XFree', integer, [ptr])(data)
+    return result
+
+# Compare exposed wallpaper, not a terminal that may repaint asynchronously.
+# Minimize ordinary existing windows before taking the reference screenshot.
+excluded = {atom(display, name, 0) for name in (b'_NET_WM_WINDOW_TYPE_DESKTOP', b'_NET_WM_WINDOW_TYPE_DOCK')}
+for client in property_values(root, b'_NET_CLIENT_LIST'):
+    if not excluded.intersection(property_values(client, b'_NET_WM_WINDOW_TYPE')):
+        bind(x, 'XIconifyWindow', integer, [ptr, ulong, integer])(display, client, 0)
+sync(display, 0)
+(folder / 'background-ready').touch()
+deadline = time.monotonic() + 30
+while not (folder / 'show-window').exists():
+    if time.monotonic() > deadline: raise RuntimeError('Reference screenshot handshake timed out')
+    time.sleep(.05)
+bind(gtk, 'gtk_widget_show_all', None, [ptr])(window)
+focus(entry)
 get_gdk_window = bind(gtk, 'gtk_widget_get_window', ptr, [ptr])
 get_xid = bind(gdk, 'gdk_x11_window_get_xid', ulong, [ptr])
 class Allocation(c.Structure):
@@ -100,7 +122,7 @@ def tick(_):
             allocation(entry, c.byref(alloc))
             start, end = integer(), integer()
             bind(gtk, 'gtk_editable_get_selection_bounds', integer, [ptr, c.POINTER(integer), c.POINTER(integer)])(entry, c.byref(start), c.byref(end))
-            result = {'selection': [start.value, end.value], 'client': rect(xid), 'frame': rect(parent.value), 'entry': {'x': alloc.x, 'y': alloc.y, 'width': alloc.width, 'height': alloc.height}, 'text': get_text(entry).decode(), 'compositor': bool(owner(display, atom(display, b'_NET_WM_CM_S0', 0))), 'command': last_command}
+            result = {'selection': [start.value, end.value], 'client': rect(xid), 'frame': rect(parent.value), 'entry': {'x': alloc.x, 'y': alloc.y, 'width': alloc.width, 'height': alloc.height}, 'text': get_text(entry).decode(), 'compositor': bool(owner(display, atom(display, b'_NET_WM_CM_S0', 0))), 'desktopManager': bool(owner(display, atom(display, b'_NET_DESKTOP_MANAGER_S0', 0))), 'command': last_command}
             temp = folder / 'state.tmp'
             temp.write_text(json.dumps(result))
             os.replace(temp, folder / 'state.json')

@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld('nativeLinux', {
   input: events => ipcRenderer.send('android-input', events),
   audioAck: () => ipcRenderer.send('android-audio-ack'),
   frameAck: () => ipcRenderer.send('android-frame-ack'),
-  desktop: outlines => ipcRenderer.invoke('desktop', outlines),
+  desktop: (outlines, simpleBackground) => ipcRenderer.invoke('desktop', outlines, simpleBackground),
   clipboardState: (active, enabled) => ipcRenderer.invoke('clipboard-state', active, enabled),
   clipboardWrite: text => ipcRenderer.invoke('clipboard-write', text),
   mount: readOnly => ipcRenderer.invoke('mount', readOnly),

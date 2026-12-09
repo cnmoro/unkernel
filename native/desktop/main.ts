@@ -130,11 +130,12 @@ function report(text: string) {
     bootLog = (bootLog + text).slice(-2 * 1024 * 1024);
     if (!window.isDestroyed()) window.webContents.send('log', text);
 }
-async function startVnc(outlines: boolean) {
+async function startVnc(outlines: boolean, simpleBackground: boolean) {
     if (!vm) throw new Error('Start a guest first');
     if (currentGuest !== 'debian') throw new Error('Android uses its own display');
     vnc?.clients.forEach(client => client.close()); vnc?.close();
-    const socket = await vm.desktop();
+    const socket = await vm.desktop(simpleBackground);
+    report(`XFCE background: ${simpleBackground ? 'simple' : 'full'}\n`);
     void vm.desktopSettings(outlines).then(value => report(`XFCE display: ${value}`)).catch(error => report(`XFCE display settings: ${error}\n`));
     const token = randomBytes(32).toString('hex');
     const server = new WebSocketServer({host: '127.0.0.1', port: 0, maxPayload: 1024 * 1024,
@@ -351,7 +352,7 @@ async function main() {
         try { return await importFolder(selected.filePaths[0]!, destination, prepareFile); }
         finally { booting = false; }
     });
-    ipcMain.handle('desktop', async (event, outlines = true) => {trusted(event); if (typeof outlines !== 'boolean') throw new Error('Invalid display settings'); return startVnc(outlines);});
+    ipcMain.handle('desktop', async (event, outlines = true, simpleBackground = true) => {trusted(event); if (typeof outlines !== 'boolean' || typeof simpleBackground !== 'boolean') throw new Error('Invalid display settings'); return startVnc(outlines, simpleBackground);});
     ipcMain.handle('shutdown', async event => {trusted(event); if (vm) return vm.shutdown();});
     ipcMain.handle('mount', async (event, readOnly) => {
         trusted(event); if (!vm) throw new Error('Start a guest first');

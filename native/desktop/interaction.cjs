@@ -26,6 +26,15 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
         await app.evaluate(({BrowserWindow}) => {globalThis.testInputs=[];BrowserWindow.getAllWindows()[0].webContents.on('before-input-event', (_, input) => {globalThis.testInputs.push({type: input.type, key: input.key, control: input.control});});});
         await page.evaluate(() => {
             window.testClipboard=[]; window.testWire=[];
+            window.testDisplayFrames=[];
+            const drawImage = CanvasRenderingContext2D.prototype.drawImage;
+            CanvasRenderingContext2D.prototype.drawImage = function(...args) {
+                const result = drawImage.apply(this, args);
+                // noVNC flips its backbuffer to this visible canvas. Counting
+                // flips does not read pixels or force software rendering.
+                if (this.canvas.closest('#desktop')) window.testDisplayFrames.push(performance.now());
+                return result;
+            };
             window.nativeLinux.on('host-clipboard', text => window.testClipboard.push({hostTextLength:text.length}));
             window.nativeLinux.on('desktop-clipboard-shortcut', value => window.testClipboard.push({shortcut:value.key,textLength:value.text?.length}));
             const send=WebSocket.prototype.send;
@@ -36,18 +45,28 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
         await page.locator('#memory').fill(String(Math.min(Number(await page.locator('#memory').getAttribute('max')), Number(process.env.NATIVE_MEMORY_MIB ?? 8192))));
         await page.locator('#cpus').fill(String(Math.min(Number(await page.locator('#cpus').getAttribute('max')), Number(process.env.NATIVE_CPUS ?? 4))));
         await page.locator('#light-drag').setChecked(process.env.INTERACTION_OUTLINES === '1');
+        await page.locator('#simple-background').setChecked(process.env.INTERACTION_FULL_DESKTOP !== '1');
         if (process.env.NATIVE_JIT === '1') await page.locator('#jit').check();
         await page.locator('#auto-desktop').check(); await page.locator('#boot').click();
         await page.waitForFunction(() => document.querySelector('#status').textContent === 'Running', {}, {timeout: 240000});
+        await page.waitForFunction(() => document.querySelector('#log').textContent.includes('XFCE display:'), {}, {timeout: 100000});
         await page.locator('#readonly').uncheck(); await page.locator('#mount').click();
         await page.waitForFunction(() => document.querySelector('#status').textContent.includes('/mnt/folder1'));
         await new Promise(resolve => setTimeout(resolve, Number(process.env.INTERACTION_SETTLE_MS ?? 120000)));
         // Read the composited screenshot, never getImageData on the VNC canvas:
         // repeated canvas readback can make Chromium switch to software rendering.
-        const reference = PNG.sync.read(await page.screenshot({scale: 'css'}));
         await page.evaluate(() => window.nativeLinux.write('DISPLAY=:1 XAUTHORITY=/run/kw-desktop/Xauthority python3 /mnt/folder1/probe.py /mnt/folder1 > /mnt/folder1/probe.log 2>&1\r'));
+        const backgroundDeadline = Date.now() + 90000;
+        while (!await fs.stat(path.join(folder, 'background-ready')).catch(() => false)) {
+            assert.ok(Date.now() < backgroundDeadline, 'The background probe must start');
+            await new Promise(r => setTimeout(r, 100));
+        }
+        await new Promise(r => setTimeout(r, 1000));
+        const reference = PNG.sync.read(await page.screenshot({scale: 'css'}));
+        await fs.writeFile(path.join(folder, 'show-window'), '');
         let initial = await state();
-        console.log('INTERACTION_CONFIG', JSON.stringify({cpus: await page.locator('#cpus').inputValue(), memoryMiB: await page.locator('#memory').inputValue(), outlines: process.env.INTERACTION_OUTLINES === '1', compositor: initial.compositor, frame: initial.frame, client: initial.client}));
+        assert.equal(initial.desktopManager, process.env.INTERACTION_FULL_DESKTOP === '1', 'Verify the actual background mode before measuring dragging');
+        console.log('INTERACTION_CONFIG', JSON.stringify({cpus: await page.locator('#cpus').inputValue(), memoryMiB: await page.locator('#memory').inputValue(), outlines: process.env.INTERACTION_OUTLINES === '1', compositor: initial.compositor, desktopManager: initial.desktopManager, frame: initial.frame, client: initial.client}));
         const canvas = page.locator('#desktop canvas');
         async function focusEntry() {
             const current = await state(); const bounds = await canvas.boundingBox();
@@ -93,6 +112,7 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
         const titleX = bounds.x + initial.client.x + initial.client.width / 2;
         const titleY = bounds.y + (initial.frame.y + initial.client.y) / 2;
         await page.mouse.move(titleX, titleY); await page.mouse.down();
+        await page.evaluate(() => {window.testDisplayFrames=[];});
         const started = Date.now();
         for (let step = 1; step <= 30; step++) {await page.mouse.move(titleX + step * 10, titleY + step * 3); await new Promise(r => setTimeout(r, 16));}
         if (process.env.INTERACTION_OUTLINES === '1') {
@@ -100,6 +120,7 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
             const during = await state(); assert.equal(during.frame.x, initial.frame.x, 'Outline mode must defer moving the real window until release');
         }
         await page.mouse.up(); const released = Date.now();
+        const displayFrames = await page.evaluate(() => window.testDisplayFrames);
         await page.mouse.move(bounds.x + bounds.width - 5, bounds.y + bounds.height - 5); await page.mouse.move(5, 5);
         const region = {x: Math.round(bounds.x + initial.frame.x + 25), y: Math.round(bounds.y + initial.frame.y + 60), width: 180, height: 120};
         let clean = false;
@@ -118,7 +139,10 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
         const cleared = Date.now();
         const final = await state(s => s.frame.x > initial.frame.x + 200);
         assert.ok(cleared - released < 1500, `Repaint after release took ${cleared - released} ms (limit 1500 ms)`);
-        console.log('XFWM_DRAG', JSON.stringify({inputMs: released - started, repaintAfterReleaseMs: cleared - released, old: initial.frame, final: final.frame}));
+        console.log('XFWM_DRAG', JSON.stringify({inputMs: released - started, repaintAfterReleaseMs: cleared - released,
+            displayUpdates: displayFrames.length, updatesPerSecond: displayFrames.length * 1000 / (released - started),
+            maxUpdateGapMs: displayFrames.slice(1).reduce((max, time, i) => Math.max(max, time - displayFrames[i]), 0),
+            old: initial.frame, final: final.frame}));
         assert.deepEqual(errors, []);
         await fs.writeFile(path.join(folder, 'stop'), '');
         await page.locator('#shutdown').click(); await page.waitForFunction(() => document.querySelector('#status').textContent === 'Shut down · disk flushed', {}, {timeout: 120000});

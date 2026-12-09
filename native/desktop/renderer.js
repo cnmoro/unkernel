@@ -29,6 +29,8 @@ document.addEventListener('keyup', e => heldKeys.delete(e.code), true);
 window.addEventListener('blur', () => heldKeys.clear());
 $('light-drag').checked = localStorage.getItem('lightDrag') !== 'false';
 $('light-drag').onchange = () => localStorage.setItem('lightDrag', String($('light-drag').checked));
+$('simple-background').checked = localStorage.getItem('simpleBackground') !== 'false';
+$('simple-background').onchange = () => localStorage.setItem('simpleBackground', String($('simple-background').checked));
 $('clipboard').checked = localStorage.getItem('shareClipboard') !== 'false';
 function clipboardState(active = running && guest === 'debian' && !$('desktop').hidden && !!rfb) {
     return api.clipboardState(active, $('clipboard').checked).catch(error);
@@ -55,7 +57,7 @@ async function showDesktop() {
     $('status').textContent = 'Starting XFCE…';
     $('terminal').hidden = true; $('desktop').hidden = false;
     if (!rfb) {
-        const url = await api.desktop($('light-drag').checked);
+        const url = await api.desktop($('light-drag').checked, $('simple-background').checked);
         rfb = new RFB($('desktop'), url); rfb.resizeSession = true; rfb.scaleViewport = true;
         rfb.addEventListener('clipboard', e => {if ($('clipboard').checked) void api.clipboardWrite(e.detail.text).catch(error);});
         rfb.addEventListener('disconnect', () => { void clipboardState(false); rfb = undefined; if (running) $('status').textContent = 'Desktop disconnected'; });

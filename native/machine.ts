@@ -10,7 +10,7 @@ import { execSubprocess, spawnPty, connectGuest, type ExecOptions } from '../js/
 import { serve9p, type P9Server } from '../js/core/9p.ts';
 import { nodeFs } from '../js/node/nodefs.ts';
 import { FsError, type Fs } from '../js/core/fs.ts';
-import {configureXfce} from './xfce.ts';
+import {configureXfce, prepareBackground} from './xfce.ts';
 
 export interface NativeOptions {
     executable: string;
@@ -186,7 +186,17 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         if (result.exitCode !== 0) throw new Error(result.stderr || 'Could not apply XFCE display settings');
         return result.stdout;
     }
-    async desktop() {
+    #simpleBackground?: boolean;
+    async desktop(simpleBackground?: boolean) {
+        if (simpleBackground !== undefined && simpleBackground !== this.#simpleBackground) {
+            let prepared = await this.exec('/usr/bin/python3', ['-c', prepareBackground, String(simpleBackground)], {user: 'root'});
+            if (prepared.exitCode !== 0) throw new Error(prepared.stderr || 'Could not configure desktop background');
+            prepared = await this.exec('/bin/systemctl', ['daemon-reload'], {user: 'root'});
+            if (prepared.exitCode !== 0) throw new Error(prepared.stderr || 'Could not reload desktop configuration');
+            prepared = await this.exec('/bin/systemctl', ['try-restart', 'kw-desktop.service'], {user: 'root'});
+            if (prepared.exitCode !== 0) throw new Error(prepared.stderr || 'Could not apply desktop background mode');
+            this.#simpleBackground = simpleBackground;
+        }
         const result = await this.exec('/bin/systemctl', ['start', 'kw-desktop.service'], {user: 'root'});
         if (result.exitCode !== 0) throw new Error(result.stderr || 'Could not start XFCE');
         const end = Date.now() + 60000;

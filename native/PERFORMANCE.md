@@ -19,6 +19,18 @@ canvas readback; the screenshot-based check includes capture/decode overhead and
 measured 218 ms on a subsequent Linux run. Its regression limit is 1,500 ms.
 The user also reproduced the problem without persistent storage and with
 Chromium GPU acceleration disabled.
+The Windows timing preview did not fix that report. The user then isolated the
+trails to xfdesktop: stopping it removed the trails, while enabling XFCE
+compositing did not. Simple-background mode therefore omits xfdesktop in the
+native service. This is a desktop-feature tradeoff, not a general CPU-speed fix.
+The app still emulates the guest CPU; slow application startup requires separate
+measurement and cannot be inferred from the repaint checks.
+
+The interaction probe records whether a desktop manager owns the X11 selection
+and counts visible noVNC canvas flips during dragging, without reading its pixels.
+These are display-update counts, not guaranteed monitor-presented FPS. It
+minimizes other application windows before taking the reference image so that a
+terminal repaint cannot be mistaken for stale wallpaper.
 
 The app offers outline dragging/resizing to avoid repainting the full window on
 every mouse move. The interaction test checks that outline mode keeps the real
