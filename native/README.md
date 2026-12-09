@@ -17,7 +17,8 @@ the machine's physical RAM minus 2 GiB. A 32 GiB guest has been tested with a
 and two-CPU JIT. The Windows UP JIT also passed this allocation test under
 Wine. Larger configurations are not yet validated.
 The separate Android kernel ABI has experimental 2D graphics and input transport;
-Android can be enabled with separate assets; full Android acceptance is pending.
+Android can be enabled with separate assets. Linux tests cover first boot,
+launcher/Settings, clean shutdown, reboot and persistent shared-folder writes.
 
 ## Build the runtime
 
@@ -71,8 +72,8 @@ preserves the disk's logical capacity and releases only blocks the guest marks
 unused. Unsupported host filesystems can reject TRIM without preventing shutdown.
 Linux tests verify reclaimed host space, surviving files and reboot, including
 shutdown with continuous discard disabled. Wine's zero-range implementation did
-not reclaim host allocation in this test. The macOS ARM64 CI test passes; real
-Windows verification is still in progress.
+not reclaim host allocation in this test. Real Windows x64 and macOS ARM64
+CI tests pass, including physical host-space reclamation and reboot.
 
 Native Debian's zram setup accepts capacities through 256 GiB. The CLI defaults
 to half the guest's usable RAM; `NativeMachine` accepts `zramMiB`, and the window
@@ -125,7 +126,9 @@ nonpersistent Android session uses a temporary local disk removed when its
 process exits; Android requires a disk even for a temporary session. Mapped
 folders appear at `/mnt/folderN`. The window supplies a terminal, portrait canvas,
 keyboard/touch controls and bounded PCM playback. The compressed-swap control is
-currently Debian-only. Camera/microphone, USB and Bluetooth passthrough are absent.
+currently Debian-only. Camera/microphone, USB and Bluetooth passthrough are absent. Folder mounts are
+available to the root terminal; this does not register an Android Storage Access
+Framework provider for ordinary apps.
 
 Graphics use virtio-gpu 2D and Android software rendering, with no host GPU or
 VirGL acceleration advertised. The interpreter is the default for both guests;
@@ -133,8 +136,10 @@ JIT remains an experimental option. Android startup and first app draws are slow
 SwiftShader compiles shaders inside the emulated ARM64 guest. A sampled launcher
 trace showed its main thread waiting on LLVM shader optimization; the interpreter
 completed that draw while JIT exceeded the acceptance deadline. This is not a
-claim of native GPU performance. Full launcher/window/reboot
-acceptance remains under test; do not present this as a completed Android release.
+claim of native GPU performance. The Linux backend passes first-boot and reboot
+checks for the launcher and Settings, persistent files and shared-folder writes.
+The Linux packaged window also passes launcher/Settings, folder sharing, input,
+resize and flushed shutdown checks. Android remains experimental.
 The native base sets `pm.dexopt.first-boot=skip` only on native Android boots to
 avoid verifying every bundled app before showing the interface. ART still verifies
 code when loaded and retains its background compiler. The browser base is preserved.
@@ -457,15 +462,21 @@ configured size in `free` is not considered sufficient validation.
 | 1. Branch and native architecture | Implemented |
 | 2. Kernel boot and stackful task switching | Linux and Windows/Wine kwtest pass |
 | 3. More than 4 GiB RAM | Linux 32 GiB boot and 17 GiB allocation verified with UP interpreter and SMP JIT |
-| 4. Debian/systemd, then SMP | Linux 2/4-CPU kernel tests pass; 2-CPU systemd/network/desktop tests pass; Windows/Wine 2-CPU kernel tests pass; macOS ARM64 kernel/service tests pass in CI; real Windows pending |
+| 4. Debian/systemd, then SMP | Linux 2/4-CPU kernel tests pass; 2-CPU systemd/network/desktop tests pass; Windows/Wine 2-CPU kernel tests pass; Windows x64 and macOS ARM64 kernel/service tests pass in CI |
 | 5. Persistent disk, import, growth | Wasm-to-native package/files/permissions import passes with original folder unchanged; Linux crash recovery, growth and automatic space reclamation pass |
 | 6. Local networking and mapped folders | HTTPS/folder tests and Tailscale installation/TUN pass; two authenticated native guests exchange HTTP through a controlled tailnet via DERP |
 | 7. Native JIT | UP and SMP implemented; Linux 2/4-CPU and Windows/Wine 2-CPU kernel tests pass; 5 GiB allocation verified with shared JIT memory; tuning in progress |
-| 8. Desktop window | Terminal/graphical session, resize, sharing, reboot and 8→12 GiB growth pass on Linux |
-| 9. Windows/macOS delivery | Linux and macOS ARM64 packaged GUI pass in CI; Windows cross-build/Wine tested, real Windows pending |
-| 10. Native Android | Separate kernel ABI and UP CPU/JIT tests pass, including 5 GiB allocation; experimental 2D GPU and input transport implemented, stereo PCM transport passes; full Android session/UI integration pending |
+| 8. Desktop window | Terminal/graphical session, resize, sharing, reboot and 8→12 GiB growth pass on Linux, Windows x64 and macOS ARM64 |
+| 9. Windows/macOS delivery | Linux, Windows x64 and macOS ARM64 packaged GUI pass in CI; installer ownership checks pass on Windows; complete installer checks pass under Wine |
+| 10. Native Android | Separate kernel ABI and UP CPU/JIT tests pass, including 5 GiB allocation; software 2D display, evdev input and PCM transport pass; Linux first-boot/reboot launcher, Settings, persistent files, shared folders and 8→12 GiB growth pass; Linux packaged window passes launcher/Settings, shared folder, input, resize and shutdown |
 
-Measurements above are development checks from December 2026. Wine tests cover
-the Windows native executable; they do not establish that the Windows Electron
-shell and Windows folder backend work on a user's PC. No GPU acceleration or
-near-native guest CPU performance is claimed. XFCE startup is currently slow.
+Measurements above are development checks from December 2026. The full Debian
+platform matrix passed in [CI run 48225397450](https://github.com/cnmoro/unkernel/actions/runs/48225397450),
+including the packaged Electron window on real Windows x64 and macOS ARM64 runners.
+These runners do not substitute for physical-device sleep/wake or GPU testing.
+Android graphical acceptance has been exercised on Linux. Windows Android kernel
+and device tests run under Wine; the full Android UI on real Windows and macOS
+has not been validated. CI application archives contain Debian only; Android
+requires the separately built assets described above.
+No GPU acceleration or near-native guest CPU performance is claimed. XFCE startup
+is currently slow.

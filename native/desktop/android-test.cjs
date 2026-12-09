@@ -75,7 +75,29 @@ const os = require('node:os');
             await new Promise(resolve => setTimeout(resolve, 2000));
         }
         await waitActivity('com.android.settings', 180000);
+        // A resumed activity can still be covered by its splash screen. The
+        // pinned Settings image has colored category icons down its left edge;
+        // require those rows in the delivered canvas, not only a foreground app.
+        await page.waitForFunction(() => {
+            const canvas = document.querySelector('#android-canvas');
+            const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+            let rows = 0;
+            for (let band = 1; band < 9; band++) {
+                let colored = 0;
+                for (let y = Math.floor(canvas.height * band / 10); y < canvas.height * (band + 1) / 10; y += 2) {
+                    for (let x = Math.floor(canvas.width * 0.04); x < canvas.width * 0.25; x += 2) {
+                        const i = (y * canvas.width + x) * 4;
+                        const max = Math.max(pixels[i], pixels[i + 1], pixels[i + 2]);
+                        const min = Math.min(pixels[i], pixels[i + 1], pixels[i + 2]);
+                        if (max > 150 && max - min > 70) colored++;
+                    }
+                }
+                if (colored > 40) rows++;
+            }
+            return rows >= 5;
+        }, {}, {timeout: 240000});
         await waitDrawn();
+        if (process.env.NATIVE_ANDROID_SCREENSHOT) await page.screenshot({path: process.env.NATIVE_ANDROID_SCREENSHOT.replace(/\.png$/, '-settings.png')});
         await page.locator('#android-home').click();
         await waitActivity('com.android.launcher3', 180000);
         await waitDrawn();
@@ -89,6 +111,16 @@ const os = require('node:os');
         assert.ok((await fs.stat(path.join(folder, 'unkernel-native-android.img'))).size >= 8 * 1024 ** 3);
         await assert.rejects(fs.stat(path.join(folder, 'unkernel-native-data.img')), {code: 'ENOENT'});
         console.log('NATIVE_ANDROID_WINDOW_FOLDER_INPUT_SHUTDOWN_PASS');
+    } catch (error) {
+        if (app) {
+            const page = await app.firstWindow().catch(() => undefined);
+            if (page) {
+                const state = await page.evaluate(() => ({status: document.querySelector('#status')?.textContent, log: document.querySelector('#log')?.textContent})).catch(() => undefined);
+                console.error('ANDROID_WINDOW_FAILURE_STATE', JSON.stringify(state));
+                if (process.env.NATIVE_ANDROID_SCREENSHOT) await page.screenshot({path: process.env.NATIVE_ANDROID_SCREENSHOT.replace(/\.png$/, '-failure.png')}).catch(() => {});
+            }
+        }
+        throw error;
     } finally {
         if (app) {const process = app.process(); await app.close().catch(() => process.kill('SIGKILL'));}
         await fs.rm(folder, {recursive: true, force: true});

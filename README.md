@@ -22,10 +22,11 @@ and an Electron terminal/XFCE window. See [native build instructions and current
 limitations](native/README.md). It includes an optional CPU JIT, an experimental
 multicore backend, configurable zram, disk import/growth, automatic disk-space
 reclamation, crash-recovery tests and a Windows installer. The packaged application
-passes Linux and macOS ARM64 CI tests. Windows runtime and installer checks have
-also run through Wine; real Windows validation is in progress. Native Android has
-an experimental software display, audio transport and separate persistent disk;
-full graphical-session acceptance is still pending.
+passes Linux, Windows x64 and macOS ARM64 CI tests, including its two-boot XFCE
+lifecycle, mapped folders and disk growth. Native Android has
+a software display, audio transport and separate persistent disk. Its Linux tests
+cover launcher/Settings, shared folders, reboot and the packaged window; native
+Android on real Windows/macOS is not yet validated.
 
 ## What this fork adds
 
