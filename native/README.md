@@ -128,7 +128,12 @@ keyboard/touch controls and bounded PCM playback. The compressed-swap control is
 currently Debian-only. Camera/microphone, USB and Bluetooth passthrough are absent.
 
 Graphics use virtio-gpu 2D and Android software rendering, with no host GPU or
-VirGL acceleration advertised. First boot is slow. Full launcher/window/reboot
+VirGL acceleration advertised. The interpreter is the default for both guests;
+JIT remains an experimental option. Android startup and first app draws are slow:
+SwiftShader compiles shaders inside the emulated ARM64 guest. A sampled launcher
+trace showed its main thread waiting on LLVM shader optimization; the interpreter
+completed that draw while JIT exceeded the acceptance deadline. This is not a
+claim of native GPU performance. Full launcher/window/reboot
 acceptance remains under test; do not present this as a completed Android release.
 The native base sets `pm.dexopt.first-boot=skip` only on native Android boots to
 avoid verifying every bundled app before showing the interface. ART still verifies

@@ -22,6 +22,8 @@ const os = require('node:os');
         await page.waitForFunction(() => !document.querySelector('#boot').disabled);
         await page.locator('#guest').selectOption('android');
         await page.locator('#memory').fill('8192');
+        if (process.env.NATIVE_JIT === '1') await page.locator('#jit').check();
+        else await page.locator('#jit').uncheck();
         await page.locator('#storage').click();
         await page.locator('#boot').click();
         await page.waitForFunction(() => document.querySelector('#setup').hidden, {}, {timeout: 240000});
@@ -35,12 +37,13 @@ const os = require('node:os');
             catch (error) {if (Date.now() > end) throw error; await new Promise(resolve => setTimeout(resolve, 500));}
         }
         await page.locator('#desktop-tab').click();
-        await page.waitForFunction(() => {
+        const waitDrawn = () => page.waitForFunction(() => {
             const canvas = document.querySelector('#android-canvas');
             const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data, colors = new Set();
             for (let i = 0; i < pixels.length; i += 64) colors.add((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2]);
             return colors.size > 32;
         }, {}, {timeout: 900000});
+        await waitDrawn();
         // The boot progress dialog is also colorful. Require the actual home activity.
         const activityFile = path.join(folder, 'activity.txt');
         async function waitActivity(packageName, timeout = 900000) {
@@ -55,10 +58,19 @@ const os = require('node:os');
             throw new Error(`Android did not resume ${packageName}`);
         }
         await waitActivity('com.android.launcher3');
-        await page.evaluate(() => window.nativeLinux.write('am start -a android.settings.SETTINGS\r'));
+        await page.evaluate(() => window.nativeLinux.write('am start -W -a android.settings.SETTINGS > /mnt/folder1/settings-launch.txt\r'));
+        const settingsEnd = Date.now() + 240000;
+        for (;;) {
+            const result = await fs.readFile(path.join(folder, 'settings-launch.txt'), 'utf8').catch(() => '');
+            if (result.includes('Status: ok')) break;
+            if (Date.now() > settingsEnd) throw new Error(`Settings did not finish drawing: ${result}`);
+            await new Promise(resolve => setTimeout(resolve, 2000));
+        }
         await waitActivity('com.android.settings', 180000);
+        await waitDrawn();
         await page.locator('#android-home').click();
         await waitActivity('com.android.launcher3', 180000);
+        await waitDrawn();
         await page.screenshot({path: process.env.NATIVE_ANDROID_SCREENSHOT ?? path.join(folder, 'android.png')});
         await page.locator('#android-home').click();
         await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(1000, 900));

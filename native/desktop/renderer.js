@@ -68,7 +68,7 @@ api.info().then(info => {
         $('cpus').max = caps.maxCpus; $('cpus').disabled = caps.maxCpus === 1;
         $('cpus').value = guest === 'android' ? Math.min(2, caps.maxCpus) : 1;
         const jitState = () => {$('jit').disabled = !(Number($('cpus').value) === 1 ? caps.hasJit : caps.hasSmpJit); if ($('jit').disabled) $('jit').checked = false;};
-        $('cpus').onchange = jitState; jitState(); $('jit').checked = guest === 'android' && !$('jit').disabled;
+        $('cpus').onchange = jitState; jitState(); $('jit').checked = false;
         $('boot').textContent = guest === 'android' ? 'Start Android' : 'Start Debian';
     };
     $('guest').querySelector('[value=android]').disabled = !info.android || info.android.maxMemory < 2048;
