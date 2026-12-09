@@ -7,14 +7,14 @@ A successful TCG test does not establish hardware-accelerated performance.
 | Target | Execution | Result |
 | --- | --- | --- |
 | Windows x64 | Real WHPX on the hosted Windows runner | Guest, desktop, clipboard, isolated TAP and final installer tests passed. |
-| macOS ARM64 | Explicit TCG on the hosted Apple Silicon runner | Guest, desktop, clipboard and bundled dependencies passed under the test launcher; normal installed launch failed on a physical Mac (see below). |
+| macOS ARM64 | Real HVF on Apple M4, macOS 26.6.2 | Repaired installed app launches normally; guest, two-boot desktop/fullscreen, folder, disk-growth, bidirectional clipboard/opt-out and real-window dragging checks passed. |
 | Linux development host | Explicit TCG, amd64 and arm64 guests | Two-boot guest integration passed for both architectures. |
 
-The Mac runner returned `HV_UNSUPPORTED` for its hardware probe. The app still
-selects HVF on a physical Apple Silicon Mac; hardware execution and performance
-on that physical Mac remain to be confirmed. macOS integration tests ran with
-Homebrew temporarily hidden, so the tested application did not depend on the
-builder's QEMU installation, libraries or firmware.
+The hosted Mac runner returned `HV_UNSUPPORTED`, so its functional tests used
+explicit TCG. Subsequent physical-M4 tests confirmed HVF and actual guest execution.
+General performance is not established by these bounded checks. The earlier hosted
+integration tests ran with Homebrew temporarily hidden, exercising the bundled
+QEMU libraries and firmware without the builder's installation.
 
 Guest integration covers systemd as PID 1, configurable zram, TUN device creation,
 HTTPS access, read-only and read-write shared folders, Unicode file contents,
@@ -80,3 +80,29 @@ clean black wallpaper. Saved before/after screenshots confirmed this. The test
 now waits for the pinned image's black wallpaper to reach the VNC client before
 capturing the reference; the exact post-drag comparison and 1500 ms repaint limit
 remain unchanged.
+
+## Repaired physical-Mac build
+
+The delivered repair preserves application/runtime payload commit `4926abf` and
+re-signs a copy of the original DMG using `native/desktop/resign-macos.mjs`, which
+shares the fresh-build signing policy. QEMU resource checksums and its hypervisor
+entitlement were verified unchanged. On an Apple M4 running macOS 26.6.2, the
+installed app opened through LaunchServices without a debugger and displayed a
+window. QEMU reported `HARDWARE_ACCELERATOR_AVAILABLE hvf`; the actual two-boot
+guest integration, terminal shutdown, folder sharing, disk growth, resize and
+native full-screen checks passed. Bidirectional Unicode clipboard checks also
+passed after explicitly focusing the automated-test window.
+
+Repaired DMG SHA-256:
+`7f8cf242ec863314e319083842b363efeabdc09bde85f887ca1df854fbb503ee`.
+
+The pending hosted run `48380443513` was cancelled; subsequent validation and DMG
+production used the physical Mac instead of additional GitHub Actions quota.
+
+The final physical-M4 interaction run passed host-to-guest paste, guest-to-host
+copy, clipboard opt-out and real xfwm4 window dragging with the full XFCE desktop.
+The inspected exposed region repainted in 72 ms after release, with 36 display
+updates during the 935 ms input sequence (not a general FPS benchmark). The
+interactive-host test explicitly focuses its own window and keeps it windowed
+so native full-screen transitions cannot hide the controls used by automation.
+Native full screen is covered separately by the two-boot desktop test.

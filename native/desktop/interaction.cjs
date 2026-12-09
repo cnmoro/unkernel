@@ -22,7 +22,7 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
         app = await electron.launch(process.env.NATIVE_DESKTOP_EXE
             ? {executablePath: process.env.NATIVE_DESKTOP_EXE, args: [`--user-data-dir=${folder}/profile`], env: {...process.env}}
             : {args: [__dirname, `--user-data-dir=${folder}/profile`], env: {...process.env}});
-        await app.evaluate(({dialog, BrowserWindow}, folder) => {dialog.showOpenDialog = async () => ({canceled: false, filePaths: [folder]}); BrowserWindow.getAllWindows()[0].focus();}, folder);
+        await app.evaluate(({dialog, BrowserWindow}, folder) => {dialog.showOpenDialog = async () => ({canceled: false, filePaths: [folder]}); const window = BrowserWindow.getAllWindows()[0]; window.setFullScreen(false); window.setTitle('Unkernel — teste automático'); window.focus();}, folder);
         const page = await app.firstWindow(); page.setDefaultTimeout(60000);
         await app.evaluate(({BrowserWindow}) => {globalThis.testInputs=[];BrowserWindow.getAllWindows()[0].webContents.on('before-input-event', (_, input) => {globalThis.testInputs.push({type: input.type, key: input.key, control: input.control});});});
         await page.evaluate(() => {
@@ -43,6 +43,7 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
         });
         const errors = []; page.on('pageerror', e => errors.push(e.message));
         await page.waitForFunction(() => !document.querySelector('#boot').disabled);
+        if (qemu) await page.locator('#start-fullscreen').uncheck();
         await page.locator('#memory').fill(String(Math.min(Number(await page.locator('#memory').getAttribute('max')), Number(process.env.NATIVE_MEMORY_MIB ?? 8192))));
         await page.locator('#cpus').fill(String(Math.min(Number(await page.locator('#cpus').getAttribute('max')), Number(process.env.NATIVE_CPUS ?? 4))));
         if (!qemu) await page.locator('#light-drag').setChecked(process.env.INTERACTION_OUTLINES === '1');
@@ -96,6 +97,17 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
             await new Promise(r => setTimeout(r, 500));
         }
         async function shortcut(key, mac = false) {
+            // A real user's Mac can activate another app during the test. The
+            // production clipboard intentionally rejects background-window paste.
+            await app.evaluate(({app, BrowserWindow}) => {
+                app.focus({steal: true});
+                const window = BrowserWindow.getAllWindows()[0]; window.setFullScreen(false); window.focus(); window.webContents.focus();
+            });
+            const focusDeadline = Date.now() + 5000;
+            while (!await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].isFocused())) {
+                assert.ok(Date.now() < focusDeadline, 'The test window must be focused before a clipboard shortcut');
+                await new Promise(r => setTimeout(r, 50));
+            }
             await app.evaluate(({BrowserWindow}, {key, mac}) => {
                 const wc = BrowserWindow.getAllWindows()[0].webContents;
                 const modifier = mac ? 'meta' : 'control';

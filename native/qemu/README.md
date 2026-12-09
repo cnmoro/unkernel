@@ -139,3 +139,18 @@ strips that entitlement. Public releases require Developer ID signing and
 notarization. CI checks an actual installation from the DMG and a normal
 LaunchServices launch in addition to signature verification and debugger-assisted
 UI tests.
+
+An existing copied development `.app` can be repaired on a Mac without rebuilding
+or downloading the guest image:
+
+```sh
+ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --ignore-scripts --prefix native/desktop
+node native/desktop/resign-macos.mjs '/path/to/copied/Unkernel Desktop.app'
+```
+
+Work on a copy extracted from the DMG, then create a new DMG from that copy.
+The repair tool uses the same signing policy as both package builders and verifies
+the resulting bundle. It leaves the bundled QEMU signatures, hypervisor permission,
+guest image and resource checksums intact. Verify a normal installed launch with
+`open '/Applications/Unkernel Desktop.app'`; debugger-assisted tests alone are
+insufficient. These commands do not provide Developer ID notarization.
