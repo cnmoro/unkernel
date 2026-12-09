@@ -18,6 +18,7 @@ static Slirp *stack;
 struct packet { struct packet *next; size_t len; uint8_t data[]; };
 static struct packet *first, *last;
 static size_t queued;
+static int pending_irq;
 struct timer { struct timer *next; SlirpTimerCb cb; void *arg; int64_t expires; };
 static struct timer *timers;
 static struct pollfd *fds;
@@ -31,8 +32,9 @@ static ssize_t receive_packet(const void *buf, size_t len, void *opaque) {
     if (!p) return -1;
     p->next = NULL; p->len = len; memcpy(p->data, buf, len);
     if (last) last->next = p; else first = p;
-    last = p; queued += len; return len;
+    last = p; queued += len; pending_irq = 1; return len;
 }
+int net_take_irq(void) {int result = pending_irq; pending_irq = 0; return result;}
 static void guest_error(const char *msg, void *opaque) { fprintf(stderr, "native net: %s\n", msg); }
 static void *timer_new(SlirpTimerCb cb, void *arg, void *opaque) {
     struct timer *t = calloc(1, sizeof(*t)); if (!t) abort();

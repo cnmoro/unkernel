@@ -56,10 +56,13 @@ jobs:
           kernel/build.sh base
           kernel/build.sh distro debian
           native/build.sh
+          kernel/build.sh smp
+          KW_NATIVE_SMP=1 KW_NATIVE_GENERATE_ONLY=1 native/build.sh
       - name: Prepare platform inputs
         run: |
           mkdir -p native-input/assets
           cp -r vendor/build/native/generated native-input/generated
+          cp -r vendor/build/native/generated-smp native-input/generated-smp
           cp vendor/build/initramfs/base.cpio vendor/build/initramfs/base-test.cpio native-input/assets/
           cp vendor/build/distro/debian.erofs vendor/build/disk/kwdata.kwsparse.gz native-input/assets/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -110,6 +113,7 @@ jobs:
         run: |
           git clone --depth 1 --branch 1.0.39 https://github.com/WebAssembly/wabt.git vendor/src/wabt-native
           test "$(git -C vendor/src/wabt-native rev-parse HEAD)" = ad75c5edcdff96d73c245b57fbc07607aaca9f95
+          git -C vendor/src/wabt-native apply "$PWD/native/patches/wabt-atomic-wait.patch"
           python native/wasmtime-deps.py '${{ matrix.jit }}'
           npm ci --prefix native/desktop
           npm run setup --prefix native/desktop
@@ -133,8 +137,10 @@ jobs:
           esac
           cmake -S native -B native-build "${args[@]}" -DWABT_ROOT="$PWD/vendor/src/wabt-native" -DKERNEL_C_DIR="$PWD/native-input/generated" -DWASMTIME_ROOT="$PWD/vendor/toolchain/wasmtime-${{ matrix.jit }}/wasmtime-v48.0.11-${{ matrix.jit }}-c-api" -DCMAKE_BUILD_TYPE=Release
           cmake --build native-build --parallel 4
+          cmake -S native -B native-build-smp "${args[@]}" -DWABT_ROOT="$PWD/vendor/src/wabt-native" -DKERNEL_C_DIR="$PWD/native-input/generated-smp" -DKW_NATIVE_SMP=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build native-build-smp --parallel 4
           if [ '${{ matrix.platform }}' = win32 ]; then
-            for dll in libslirp-0 libglib-2.0-0 libintl-8 libpcre2-8-0 libiconv-2; do cp "vendor/toolchain/native-windows/mingw64/bin/$dll.dll" native-build/; done
+            for dll in libslirp-0 libglib-2.0-0 libintl-8 libpcre2-8-0 libiconv-2; do cp "vendor/toolchain/native-windows/mingw64/bin/$dll.dll" native-build/; cp "vendor/toolchain/native-windows/mingw64/bin/$dll.dll" native-build-smp/; done
           fi
       - name: Kernel and service tests
         run: |
@@ -149,6 +155,15 @@ jobs:
             NATIVE_INITRD=$(cygpath -m "$NATIVE_INITRD"); NATIVE_DISTRO=$(cygpath -m "$NATIVE_DISTRO")
           fi
           node native/tests/integration.ts > integration.log 2>&1
+          smp="$PWD/native-build-smp/unkernel-native"
+          if [ '${{ matrix.platform }}' = win32 ]; then smp="$(cygpath -m "$smp.exe")"; fi
+          "$smp" --initrd "$PWD/native-input/assets/base-test.cpio" --memory 1024 --cpus 2 --append 'console=hvc0 rdinit=/usr/bin/kwtest' --timeout 180 > kwtest-smp.log 2>&1
+          grep -q 'kwtest: 0 failure(s)' kwtest-smp.log
+          export NATIVE_EXE="$smp" NATIVE_CPUS=2
+          node native/tests/integration.ts > integration-smp.log 2>&1
+          export NATIVE_TEMPLATE="$PWD/native-input/assets/kwdata.kwsparse.gz" PYTHON=python
+          if [ '${{ matrix.platform }}' = win32 ]; then NATIVE_TEMPLATE=$(cygpath -m "$NATIVE_TEMPLATE"); fi
+          node native/tests/crash-recovery.ts > crash-recovery.log 2>&1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -156,4 +171,7 @@ jobs:
           path: |
             kwtest.log
             integration.log
+            kwtest-smp.log
+            integration-smp.log
+            crash-recovery.log
           retention-days: 14

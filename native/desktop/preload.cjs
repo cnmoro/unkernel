@@ -3,6 +3,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('nativeLinux', {
   info: () => ipcRenderer.invoke('info'),
+  diagnostics: () => ipcRenderer.invoke('diagnostics'),
   chooseStorage: () => ipcRenderer.invoke('choose-storage'),
   importFolder: () => ipcRenderer.invoke('import-folder'),
   boot: options => ipcRenderer.invoke('boot', options),

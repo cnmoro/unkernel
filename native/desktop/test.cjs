@@ -22,6 +22,7 @@ const os = require('node:os');
             await page.waitForFunction(() => document.querySelector('#storage-name').textContent !== 'Temporary session');
             await page.locator('#memory').fill(String(Math.min(8192, Number(await page.locator('#memory').getAttribute('max')))));
             await page.locator('#disk').fill(reboot ? '12' : '8');
+            if (process.env.NATIVE_CPUS) await page.locator('#cpus').fill(process.env.NATIVE_CPUS);
             await page.locator('#auto-desktop').check();
             await page.locator('#boot').click();
             await page.waitForFunction(() => document.querySelector('#status').textContent === 'Running', {}, {timeout: 180000});

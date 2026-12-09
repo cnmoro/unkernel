@@ -18,6 +18,7 @@ const run = promisify(execFile);
 const root = path.resolve(__dirname, '../../..');
 const resources = process.env.KW_NATIVE_RESOURCES ?? path.join(process.resourcesPath, 'native');
 const executable = path.join(resources, process.platform === 'win32' ? 'unkernel-native.exe' : 'unkernel-native');
+const smpExecutable = path.join(resources, process.platform === 'win32' ? 'unkernel-native-smp.exe' : 'unkernel-native-smp');
 const initrd = path.join(resources, 'base.cpio');
 const distro = path.join(resources, 'debian.erofs');
 const template = path.join(resources, 'kwdata.kwsparse.gz');
@@ -27,6 +28,7 @@ let terminal: Pty | undefined;
 let storage: string | undefined;
 let booting = false, closing = false;
 let vnc: WebSocketServer | undefined;
+let bootLog = '';
 const maxMemory = Math.max(512, Math.min(262144, Math.floor(os.totalmem() / 1048576) - 2048));
 
 async function dataDisk(gib: number) {
@@ -57,7 +59,10 @@ async function dataDisk(gib: number) {
 function trusted(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Untrusted IPC sender');
 }
-function report(text: string) { if (!window.isDestroyed()) window.webContents.send('log', text); }
+function report(text: string) {
+    bootLog = (bootLog + text).slice(-2 * 1024 * 1024);
+    if (!window.isDestroyed()) window.webContents.send('log', text);
+}
 async function startVnc() {
     if (!vm) throw new Error('Start Debian first');
     vnc?.clients.forEach(client => client.close()); vnc?.close();
@@ -114,7 +119,26 @@ async function main() {
             void dialog.showMessageBox(window, {type: 'error', message: 'Debian did not shut down cleanly.', detail: 'The window is staying open so you can inspect the terminal and retry.', buttons: ['OK']});
         });
     });
-    ipcMain.handle('info', event => {trusted(event); return {maxMemory, memory: Math.min(4096, Math.floor(maxMemory / 2)), ready: [executable, initrd, distro, template].every(existsSync), resources, root};});
+    ipcMain.handle('info', event => {trusted(event); return {maxMemory, maxCpus: existsSync(smpExecutable) ? Math.min(16, os.availableParallelism()) : 1, memory: Math.min(4096, Math.floor(maxMemory / 2)), ready: [executable, initrd, distro, template].every(existsSync), resources, root};});
+    ipcMain.handle('diagnostics', async event => {
+        trusted(event);
+        const selected = await dialog.showSaveDialog(window, {title: 'Export diagnostics (includes boot log and local paths)', defaultPath: 'unkernel-diagnostics.json', filters: [{name: 'JSON', extensions: ['json']}]});
+        if (selected.canceled || !selected.filePath) return false;
+        let disk;
+        if (storage) {
+            try {
+                const space = await fs.statfs(storage);
+                disk = {freeBytes: space.bavail * space.bsize, totalBytes: space.blocks * space.bsize};
+            } catch (error) {disk = {error: String(error)};}
+        }
+        await fs.writeFile(selected.filePath, JSON.stringify({
+            date: new Date().toISOString(), version: app.getVersion(), platform: process.platform,
+            arch: process.arch, osRelease: os.release(), totalMemory: os.totalmem(), freeMemory: os.freemem(),
+            availableCpus: os.availableParallelism(), running: !!vm, resources, storage, disk,
+            versions: process.versions, bootLog,
+        }, null, 2), {mode: 0o600});
+        return true;
+    });
     ipcMain.handle('choose-storage', async event => {
         trusted(event); if (vm || booting) throw new Error('Shut down before changing storage');
         const result = await dialog.showOpenDialog(window, {properties: ['openDirectory', 'createDirectory']});
@@ -124,11 +148,13 @@ async function main() {
     ipcMain.handle('boot', async (event, options) => {
         trusted(event); if (vm || booting) throw new Error('Debian is already running');
         const memory = options?.memory, gib = options?.diskGiB;
+        const cpus = options?.cpus ?? 1;
         if (!Number.isInteger(memory) || memory < 512 || memory > maxMemory || !Number.isInteger(gib) || gib < 4 || gib > 1024) throw new Error('Invalid memory or disk size');
+        if (!Number.isInteger(cpus) || cpus < 1 || cpus > Math.min(16, os.availableParallelism()) || (cpus > 1 && !existsSync(smpExecutable))) throw new Error('Requested CPU configuration is unavailable');
         booting = true;
         try {
             const data = await dataDisk(gib);
-            const current = await NativeMachine.start({executable, initrd, distro, data, memoryMiB: memory,
+            const current = await NativeMachine.start({executable: cpus > 1 ? smpExecutable : executable, initrd, distro, data, memoryMiB: memory, cpus,
                 onConsole: report, onLog: report}); vm = current;
             void current.exited.then(code => { if (vm === current) vm = undefined; terminal = undefined; vnc?.close(); if (!window.isDestroyed()) window.webContents.send('exit', code); });
             await current.ready(); terminal = await current.terminal();

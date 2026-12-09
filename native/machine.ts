@@ -17,6 +17,7 @@ export interface NativeOptions {
     distro?: string;
     data?: string;
     memoryMiB?: number;
+    cpus?: number;
     timeout?: number;
     onConsole?: (data: string) => void;
     onLog?: (data: string) => void;
@@ -76,6 +77,7 @@ export class NativeMachine {
         const address = vm.#server.address();
         if (!address || typeof address === 'string') throw new Error('Missing native bridge address');
         const args = ['--initrd', options.initrd, '--memory', String(options.memoryMiB ?? 2048), '--append', 'console=hvc0 kw.growdata=1', '--bridge', String(address.port)];
+        if (options.cpus !== undefined) args.push('--cpus', String(options.cpus));
         if (options.distro) args.push('--disk-ro', options.distro);
         if (options.data) args.push('--disk', options.data);
         if (options.timeout) args.push('--timeout', String(options.timeout));

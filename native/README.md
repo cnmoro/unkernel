@@ -9,8 +9,9 @@ The Memory64 kernel is converted ahead of time to C with pinned WABT 1.0.39 and
 compiled to a native executable. WebAssembly is a build intermediate. ARM64 user
 instructions use an AOT interpreter and an optional native Cranelift JIT. This is
 not hardware virtualization: an x86 Windows PC still emulates ARM64 instructions.
-One CPU is currently supported. SMP and the separate Android ABI are not yet
-implemented in this backend.
+The single-CPU runtime supports JIT. A separate experimental SMP runtime supports
+up to 16 CPUs using the interpreter; native SMP JIT and the separate Android ABI
+are not yet implemented.
 
 ## Build the runtime
 
@@ -31,8 +32,12 @@ kernel/build.sh distro debian
 KW_NATIVE_KERNEL="$PWD/vendor/build/kernel/vmlinux" native/build.sh
 ```
 
-Do not pass `unkernel.wasm` (the web bundle), a lowered Memory32 kernel, or the SMP
-kernel to this build. `KW_NATIVE_BUILD`, `KW_NATIVE_WABT` and `JOBS` override build
+Do not pass `unkernel.wasm` (the web bundle) or a lowered Memory32 kernel.
+For the SMP kernel, set `KW_NATIVE_SMP=1` and point `KW_NATIVE_KERNEL` at its
+unlowered `kernel-smp/vmlinux`; this produces `host-smp/unkernel-native` and
+`generated-smp/`. The script applies the tracked WABT patch for atomic waits,
+notifications and shared-memory bulk operations. Use `--cpus 2` to select CPUs.
+`KW_NATIVE_BUILD`, `KW_NATIVE_WABT` and `JOBS` override build
 locations and parallelism. `KW_NATIVE_GENERATE_ONLY=1` stops after C generation.
 Generated files and binaries stay under `vendor/` and are not tracked.
 
@@ -83,7 +88,11 @@ npm run build
 KW_NATIVE_RESOURCES=/absolute/path/to/assets npm start
 ```
 
-Choose RAM and disk capacity, optionally select a storage folder, and start
+Optionally include the SMP executable as `unkernel-native-smp` (with `.exe` on
+Windows) in that directory to enable the CPU selector. Packaging accepts its
+source path through `KW_NATIVE_SMP_RUNTIME`. Multiple CPUs currently disable JIT.
+
+Choose RAM, CPUs and disk capacity, optionally select a storage folder, and start
 Debian. The application creates `unkernel-native-data.img` there. Reopening the
 same folder reuses installed packages and files. The disk capacity is its logical
 maximum, not an assertion that the host has that much free space. Growing it
@@ -95,6 +104,8 @@ failure the window stays open for inspection rather than silently killing Linux.
 
 “Share a folder” mounts the selected directory at `/mnt/folder1`, then folder2,
 and so on. Read-only is the default. Mounts last for the running session.
+“Export diagnostics” saves the boot log, host version and storage information locally;
+it includes local paths and does not upload anything.
 Networking uses libslirp and the host's network directly, without a Wisp server.
 The guest does not get unrestricted access to host loopback services. Explicit
 TCP forwards use `--forward 8080:80`, bound only to host 127.0.0.1.
@@ -181,8 +192,8 @@ in `free` is not considered sufficient validation.
 | 1. Branch and native architecture | Implemented |
 | 2. Kernel boot and stackful task switching | Linux and Windows/Wine kwtest pass |
 | 3. More than 4 GiB RAM | Linux 8 GiB boot and 5 GiB allocation verified |
-| 4. Debian/systemd, then SMP | Debian/systemd work; SMP pending |
-| 5. Persistent disk, import, growth | Implemented; importer tests pass |
+| 4. Debian/systemd, then SMP | Linux 2/4-CPU kernel tests pass; 2-CPU systemd/network/desktop tests pass; Windows/Wine 2-CPU kernel tests pass; real Windows/Mac SMP pending |
+| 5. Persistent disk, import, growth | Importer tests and Linux forced-kill/reboot recovery pass |
 | 6. Local networking and mapped folders | HTTPS, read/write and read-only tests pass on Linux and Windows/Wine |
 | 7. Native JIT | Cranelift backend implemented; kernel and high-memory checks pass; performance tuning in progress |
 | 8. Desktop window | Terminal/graphical session, resize, sharing, reboot and 8→12 GiB growth pass on Linux |

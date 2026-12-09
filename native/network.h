@@ -9,6 +9,7 @@ void net_close(void);
 void net_poll(void);
 int net_send(const uint8_t *data, size_t len);
 size_t net_rx_size(void);
+int net_take_irq(void);
 size_t net_receive(uint8_t *out, size_t max);
 int net_forward(unsigned host, unsigned guest);
 #endif

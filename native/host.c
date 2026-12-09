@@ -18,17 +18,31 @@ static int use_jit = 1, jit_ready;
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef KW_NATIVE_SMP
+#include <stdatomic.h>
+#include "threads.h"
+typedef wasm_rt_shared_memory_t guest_memory_t;
+static _Thread_local unsigned cpu_id;
+static unsigned cpu_count = 2;
+#define device_lock native_device_lock
+#define device_unlock native_device_unlock
+#else
+typedef wasm_rt_memory_t guest_memory_t;
+static unsigned cpu_count = 1;
+#define device_lock() ((void)0)
+#define device_unlock() ((void)0)
+#endif
 #ifdef KW_NATIVE_NETWORK
 #include "network.h"
 #endif
 
-struct w2c_env { wasm_rt_memory_t memory; };
+struct w2c_env { guest_memory_t memory; };
 struct w2c_unkernel { int unused; };
 struct w2c_wasi__snapshot__preview1 { int unused; };
 static struct w2c_env env;
 static struct w2c_unkernel host;
 static struct w2c_wasi__snapshot__preview1 wasi;
-static w2c_kernel kernel;
+static _Thread_local w2c_kernel kernel;
 static const char *cmdline = "console=hvc0";
 static FILE *initrd;
 static uint64_t initrd_size;
@@ -38,28 +52,51 @@ static volatile sig_atomic_t interrupted;
 static struct disk { int fd, ro; uint64_t size; } disks[16];
 static unsigned disk_count;
 
-static void fatal(const char *msg) { fprintf(stderr, "native: %s\n", msg); exit(255); }
+static _Noreturn void fatal(const char *msg) { fprintf(stderr, "native: %s\n", msg); exit(255); }
 static void *mem(uint64_t p, uint64_t n) {
     if (p > env.memory.size || n > env.memory.size - p) fatal("guest memory access out of bounds");
-    return env.memory.data + p;
+    return (void *)(env.memory.data + p);
 }
 static uint32_t get32(uint64_t p) { uint32_t v; memcpy(&v, mem(p, 4), 4); return v; }
 static uint64_t get64(uint64_t p) { uint64_t v; memcpy(&v, mem(p, 8), 8); return v; }
 static void put32(uint64_t p, uint32_t v) { memcpy(mem(p, 4), &v, 4); }
 static void put64(uint64_t p, uint64_t v) { memcpy(mem(p, 8), &v, 8); }
+static uint32_t pending_irqs(void) {
+    if (!kernel.w2c_wasm_host_irqs) return 0;
+#ifdef KW_NATIVE_SMP
+    return atomic_load((_Atomic uint32_t *)mem(kernel.w2c_wasm_host_irqs, 4));
+#else
+    return get32(kernel.w2c_wasm_host_irqs);
+#endif
+}
 #define now_ns native_clock
 static void check_stop(void) {
     if (interrupted) exit(128 + interrupted);
     if (deadline && now_ns(0) >= deadline) { fprintf(stderr, "native: timeout\n"); exit(124); }
 }
 static void poll_network(void) {
+#ifdef KW_NATIVE_SMP
+    if (cpu_id) return;
+#endif
+    device_lock();
     int bridge_event = bridge_poll();
-    if (bridge_event < 0) fatal("desktop bridge disconnected; guest was stopped without a clean shutdown");
+    if (bridge_event < 0) {device_unlock(); fatal("desktop bridge disconnected; guest was stopped without a clean shutdown");}
+#ifdef KW_NATIVE_SMP
+    if (bridge_event > 0 && kernel.w2c_wasm_host_irqs) atomic_fetch_or((_Atomic uint32_t *)mem(kernel.w2c_wasm_host_irqs, 4), 1u << 6);
+#else
     if (bridge_event > 0 && kernel.w2c_wasm_host_irqs) put32(kernel.w2c_wasm_host_irqs, get32(kernel.w2c_wasm_host_irqs) | (1u << 6));
+#endif
 #ifdef KW_NATIVE_NETWORK
     net_poll();
-    if (net_rx_size() && kernel.w2c_wasm_host_irqs) put32(kernel.w2c_wasm_host_irqs, get32(kernel.w2c_wasm_host_irqs) | (1u << 2));
+    if (net_take_irq() && kernel.w2c_wasm_host_irqs) {
+#ifdef KW_NATIVE_SMP
+        atomic_fetch_or((_Atomic uint32_t *)mem(kernel.w2c_wasm_host_irqs, 4), 1u << 2);
+#else
+        put32(kernel.w2c_wasm_host_irqs, get32(kernel.w2c_wasm_host_irqs) | (1u << 2));
 #endif
+    }
+#endif
+    device_unlock();
 }
 #define input_ready native_input_ready
 static void cleanup(void) {
@@ -79,7 +116,7 @@ static void cleanup(void) {
     if (failed) { fflush(NULL); _Exit(255); }
 }
 static void on_signal(int sig) { interrupted = sig; }
-wasm_rt_memory_t *w2c_env_memory(struct w2c_env *e) { return &e->memory; }
+guest_memory_t *w2c_env_memory(struct w2c_env *e) { return &e->memory; }
 
 /* A kernel task owns a native stack, while its shadow stack stays in guest RAM.
  * The kernel saves/restores __stack_pointer and current around this import. */
@@ -89,7 +126,7 @@ struct task {
     uint32_t depth;
     struct task *next;
 };
-static struct task *tasks, *running, *retired;
+static _Thread_local struct task *tasks, *running, *retired;
 static void reap_task(void) {
     if (!retired) return;
     struct task **p = &tasks;
@@ -139,6 +176,33 @@ u64 w2c_unkernel_wasm_switch_to(struct w2c_unkernel *h, u64 prev, u64 next, u32 
     reap_task();
     return running->previous;
 }
+
+#ifdef KW_NATIVE_SMP
+struct secondary {unsigned id; uint64_t idle;};
+static void secondary_entry(void *argument) {
+    struct secondary s = *(struct secondary *)argument; free(argument); cpu_id = s.id;
+    wasm_rt_init();
+    int trap = wasm_rt_impl_try();
+    if (trap) {fprintf(stderr, "native: CPU %u trapped: %s\n", cpu_id, wasm_rt_strerror(trap)); exit(254);}
+    wasm2c_kernel_instantiate(&kernel, &env, &host, &wasi);
+    w2c_kernel_kw_secondary_entry(&kernel, s.idle);
+    fatal("secondary kernel entry returned");
+}
+u32 w2c_unkernel_wasm_cpu_count(struct w2c_unkernel *h) {return cpu_count;}
+u32 w2c_unkernel_wasm_cpu_start(struct w2c_unkernel *h, u32 id, u64 idle) {
+    if (!id || id >= cpu_count || get32(kernel.w2c_0x5F_wasm_init_memory_flag) != 2) return (u32)-22;
+    struct secondary *s = malloc(sizeof(*s)); if (!s) return (u32)-12;
+    *s = (struct secondary){id, idle};
+    if (native_thread_start(secondary_entry, s)) {free(s); return (u32)-12;} return 0;
+}
+u64 w2c_unkernel_wasm_init_flag(struct w2c_unkernel *h) {return kernel.w2c_0x5F_wasm_init_memory_flag;}
+void w2c_unkernel_wasm_stack_drop(struct w2c_unkernel *h, u64 id) {
+    struct task *t = find_task(id);
+    if (!t) return;
+    if (t == running) fatal("cannot discard the running task stack");
+    reap_task(); retired = t; reap_task();
+}
+#endif
 
 u32 w2c_wasi__snapshot__preview1_args_sizes_get(struct w2c_wasi__snapshot__preview1 *w, u32 argc, u32 size) {
     put32(argc, 2); put32(size, 8 + strlen(cmdline) + 1); return 0;
@@ -227,8 +291,14 @@ u32 w2c_wasi__snapshot__preview1_poll_oneoff(struct w2c_wasi__snapshot__preview1
             *(uint8_t *)mem(e + 8, 1) = error; *(uint8_t *)mem(e + 10, 1) = tag;
             if (tag == 1 && !error) put64(e + 16, 1);
         }
-        if (n || (kernel.w2c_wasm_host_irqs && get32(kernel.w2c_wasm_host_irqs))) { put32(nevents, n); return 0; }
+        if (n || pending_irqs()) { put32(nevents, n); return 0; }
+#ifdef KW_NATIVE_SMP
+        if (kernel.w2c_wasm_host_irqs)
+            kw_native_atomic_wait(&env.memory, kernel.w2c_wasm_host_irqs, 0, (uint64_t)wait_ms * 1000000, 4);
+        else native_wait(wait_ms);
+#else
         native_wait(wait_ms);
+#endif
     }
 }
 u32 w2c_wasi__snapshot__preview1_sched_yield(struct w2c_wasi__snapshot__preview1 *w) { check_stop(); poll_network(); return 0; }
@@ -262,7 +332,7 @@ u32 w2c_unkernel_wasm_driver_block_info(struct w2c_unkernel *h, u32 dev, u64 inf
     put64(info, disks[dev].size); put32(info + 8, disks[dev].ro ? 1 : 2); put32(info + 12, 512); return 0;
 }
 u64 w2c_unkernel_wasm_driver_block_reap(struct w2c_unkernel *h) { return 0; }
-u32 w2c_unkernel_wasm_driver_block_submit(struct w2c_unkernel *h, u64 req) {
+static u32 block_submit(u64 req) {
     mem(req, 32); uint32_t dev = get32(req), op = get32(req + 4), count = get32(req + 24);
     uint64_t sector = get64(req + 8), bytes = get64(req + 16);
     if (dev >= disk_count) return (uint32_t)-19;
@@ -297,18 +367,21 @@ u32 w2c_unkernel_wasm_driver_fb_attach(struct w2c_unkernel *h, u64 p, u32 w, u32
 u64 w2c_unkernel_wasm_driver_input_init(struct w2c_unkernel *h) { return (uint64_t)-19; }
 u64 w2c_unkernel_wasm_driver_input_read(struct w2c_unkernel *h, u64 p, u64 n) { return 0; }
 void w2c_unkernel_wasm_driver_input_state(struct w2c_unkernel *h, u32 state) {}
+u32 w2c_unkernel_wasm_driver_block_submit(struct w2c_unkernel *h, u64 req) {
+    device_lock(); u32 result = block_submit(req); device_unlock(); return result;
+}
 #ifdef KW_NATIVE_NETWORK
 u64 w2c_unkernel_wasm_driver_net_init(struct w2c_unkernel *h, u64 p) {
     const uint8_t mac[6] = {2, 0, 0, 0, 0, 15}; memcpy(mem(p, 6), mac, 6); return 0;
 }
-u64 w2c_unkernel_wasm_driver_net_recv(struct w2c_unkernel *h, u64 p, u64 n) { return net_receive(mem(p, n), n); }
-u64 w2c_unkernel_wasm_driver_net_rx_len(struct w2c_unkernel *h) { return net_rx_size(); }
-u64 w2c_unkernel_wasm_driver_net_send(struct w2c_unkernel *h, u64 p, u64 n) { return net_send(mem(p, n), n) ? (uint64_t)-5 : n; }
+u64 w2c_unkernel_wasm_driver_net_recv(struct w2c_unkernel *h, u64 p, u64 n) { device_lock(); u64 result = net_receive(mem(p, n), n); device_unlock(); return result; }
+u64 w2c_unkernel_wasm_driver_net_rx_len(struct w2c_unkernel *h) { device_lock(); u64 result = net_rx_size(); device_unlock(); return result; }
+u64 w2c_unkernel_wasm_driver_net_send(struct w2c_unkernel *h, u64 p, u64 n) { device_lock(); u64 result = net_send(mem(p, n), n) ? (uint64_t)-5 : n; device_unlock(); return result; }
 #else
-u64 w2c_unkernel_wasm_driver_net_init(struct w2c_unkernel *h, u64 p) { return (uint64_t)-19; }
-u64 w2c_unkernel_wasm_driver_net_recv(struct w2c_unkernel *h, u64 p, u64 n) { return 0; }
-u64 w2c_unkernel_wasm_driver_net_rx_len(struct w2c_unkernel *h) { return 0; }
-u64 w2c_unkernel_wasm_driver_net_send(struct w2c_unkernel *h, u64 p, u64 n) { return (uint64_t)-19; }
+u64 w2c_unkernel_wasm_driver_net_init(struct w2c_unkernel *h, u64 p) { device_lock(); u64 result = (uint64_t)-19; device_unlock(); return result; }
+u64 w2c_unkernel_wasm_driver_net_recv(struct w2c_unkernel *h, u64 p, u64 n) { device_lock(); u64 result = 0; device_unlock(); return result; }
+u64 w2c_unkernel_wasm_driver_net_rx_len(struct w2c_unkernel *h) { device_lock(); u64 result = 0; device_unlock(); return result; }
+u64 w2c_unkernel_wasm_driver_net_send(struct w2c_unkernel *h, u64 p, u64 n) { device_lock(); u64 result = (uint64_t)-19; device_unlock(); return result; }
 #endif
 u32 w2c_unkernel_wasm_driver_shm_init(struct w2c_unkernel *h, u32 n) { return (uint32_t)-19; }
 void w2c_unkernel_wasm_driver_shm_attach(struct w2c_unkernel *h, u32 id, u32 a, u32 b, u64 p, u64 n, u32 flags) {}
@@ -318,11 +391,11 @@ u32 w2c_unkernel_wasm_driver_shm_request(struct w2c_unkernel *h, u64 p, u32 n) {
 u64 w2c_unkernel_wasm_driver_sound_init(struct w2c_unkernel *h) { return (uint64_t)-19; }
 void w2c_unkernel_wasm_driver_sound_event(struct w2c_unkernel *h, u32 a, u32 b, u32 c, u32 d) {}
 u64 w2c_unkernel_wasm_driver_sound_write(struct w2c_unkernel *h, u64 p, u64 n) { return (uint64_t)-19; }
-u32 w2c_unkernel_wasm_driver_vsock_init(struct w2c_unkernel *h, u32 a, u32 b) { return bridge_init(a, b); }
-u32 w2c_unkernel_wasm_driver_vsock_keep(struct w2c_unkernel *h, u32 a, u32 b) { return 0; }
-u32 w2c_unkernel_wasm_driver_vsock_recv(struct w2c_unkernel *h, u64 p, u32 n) { return bridge_receive(p ? mem(p, n) : NULL, n); }
-u32 w2c_unkernel_wasm_driver_vsock_rx_len(struct w2c_unkernel *h) { return bridge_rx_size(); }
-u32 w2c_unkernel_wasm_driver_vsock_send(struct w2c_unkernel *h, u64 a, u64 b, u32 c) { return bridge_send(mem(a, 44), mem(b, c), c); }
+u32 w2c_unkernel_wasm_driver_vsock_init(struct w2c_unkernel *h, u32 a, u32 b) { device_lock(); u32 result = bridge_init(a, b); device_unlock(); return result; }
+u32 w2c_unkernel_wasm_driver_vsock_keep(struct w2c_unkernel *h, u32 a, u32 b) { device_lock(); u32 result = 0; device_unlock(); return result; }
+u32 w2c_unkernel_wasm_driver_vsock_recv(struct w2c_unkernel *h, u64 p, u32 n) { device_lock(); u32 result = bridge_receive(p ? mem(p, n) : NULL, n); device_unlock(); return result; }
+u32 w2c_unkernel_wasm_driver_vsock_rx_len(struct w2c_unkernel *h) { device_lock(); u32 result = bridge_rx_size(); device_unlock(); return result; }
+u32 w2c_unkernel_wasm_driver_vsock_send(struct w2c_unkernel *h, u64 a, u64 b, u32 c) { device_lock(); u32 result = bridge_send(mem(a, 44), mem(b, c), c); device_unlock(); return result; }
 
 static uint64_t number(const char *s) {
     char *end; errno = 0; unsigned long long n = strtoull(s, &end, 10);
@@ -334,7 +407,7 @@ static void open_disk(const char *path, int ro) {
     if (fd < 0) { perror(path); exit(1); }
     disks[disk_count++] = (struct disk){fd, ro, size};
 }
-int main(int argc, char **argv) {
+static int native_main(int argc, char **argv) {
     uint64_t mib = 512, seconds = 0, grow_gib = 0; const char *initrd_path = NULL, *grow_path = NULL;
     atexit(cleanup);
 #ifdef KW_NATIVE_NETWORK
@@ -350,6 +423,7 @@ int main(int argc, char **argv) {
         if (i + 1 >= argc) fatal("missing option value");
         const char *key = argv[i++], *value = argv[i];
         if (!strcmp(key, "--memory")) mib = number(value);
+        else if (!strcmp(key, "--cpus")) { uint64_t n = number(value); if (!n || n > 16) fatal("CPU count must be 1..16"); cpu_count = n; }
         else if (!strcmp(key, "--grow-disk")) grow_path = value;
         else if (!strcmp(key, "--size-gib")) grow_gib = number(value);
         else if (!strcmp(key, "--timeout")) seconds = number(value);
@@ -378,6 +452,9 @@ int main(int argc, char **argv) {
         printf("Disk capacity: %" PRIu64 " bytes; boot with kw.growdata=1 to grow ext4\n", target); return 0;
     }
     if (sizeof(void *) != 8 || !wasm2c_kernel_is64_env_memory) fatal("64-bit host and Memory64 kernel required");
+#ifndef KW_NATIVE_SMP
+    if (cpu_count != 1) fatal("multiple CPUs require an SMP runtime build");
+#endif
     if (mib < 128 || mib > 262144 || seconds > 86400) fatal("memory or timeout outside supported range");
     if (initrd_path) {
         initrd = native_initrd_open(initrd_path); if (!initrd) { perror(initrd_path); return 1; }
@@ -389,9 +466,13 @@ int main(int argc, char **argv) {
 #endif
     native_console_open();
     wasm_rt_init();
+#ifdef KW_NATIVE_SMP
+    wasm_rt_allocate_memory_shared(&env.memory, mib * 16, mib * 16, true, 65536);
+#else
     wasm_rt_allocate_memory(&env.memory, mib * 16, mib * 16, true, 65536);
+#endif
     if (!env.memory.data) fatal("cannot allocate guest memory");
-    fprintf(stderr, "native: AOT kernel, %" PRIu64 " MiB, one CPU\n", mib);
+    fprintf(stderr, "native: AOT kernel, %" PRIu64 " MiB, %u CPU(s)\n", mib, cpu_count);
     int trap = wasm_rt_impl_try();
     if (trap) { fprintf(stderr, "native: trap: %s\n", wasm_rt_strerror(trap)); return 254; }
     wasm2c_kernel_instantiate(&kernel, &env, &host, &wasi);
@@ -406,3 +487,21 @@ int main(int argc, char **argv) {
     w2c_kernel_0x5Fstart(&kernel);
     fatal("kernel entry returned");
 }
+
+#ifdef _WIN32
+/* Windows supplies UTF-16 paths. Convert once so every host backend receives
+ * UTF-8, including filenames outside the active ANSI code page. */
+int wmain(int argc, wchar_t **wide_argv) {
+    char **argv = calloc((size_t)argc + 1, sizeof(*argv));
+    if (!argv) return 255;
+    for (int i = 0; i < argc; i++) {
+        int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide_argv[i], -1, NULL, 0, NULL, NULL);
+        if (!size || !(argv[i] = malloc(size)) || !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide_argv[i], -1, argv[i], size, NULL, NULL)) return 255;
+    }
+    int result = native_main(argc, argv);
+    for (int i = 0; i < argc; i++) free(argv[i]); free(argv);
+    return result;
+}
+#else
+int main(int argc, char **argv) { return native_main(argc, argv); }
+#endif

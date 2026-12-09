@@ -25,6 +25,11 @@ try {
     try {await fs.copyFile(path.join(path.dirname(runtime), jitLibrary), path.join(resources, jitLibrary));}
     catch (error) {if (error.code !== 'ENOENT') throw error;}
     if (platform !== 'win32') await fs.chmod(path.join(resources, 'unkernel-native'), 0o755);
+    if (process.env.KW_NATIVE_SMP_RUNTIME) {
+        const name = platform === 'win32' ? 'unkernel-native-smp.exe' : 'unkernel-native-smp';
+        await fs.copyFile(process.env.KW_NATIVE_SMP_RUNTIME, path.join(resources, name));
+        if (platform !== 'win32') await fs.chmod(path.join(resources, name), 0o755);
+    }
     for (const file of ['base.cpio', 'debian.erofs', 'kwdata.kwsparse.gz']) await fs.copyFile(path.join(assets, file), path.join(resources, file));
     if (platform === 'win32') {
         const deps = process.env.KW_WINDOWS_DEPS ?? path.join(root, 'vendor/toolchain/native-windows');
