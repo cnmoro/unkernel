@@ -2,7 +2,7 @@
 // Copyright (C) 2026 cnmoro
 // Destructive test confined to its own temporary disk; never accepts NATIVE_DATA.
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -26,6 +26,13 @@ try {
         process.env.NATIVE_TEMPLATE ?? join(root, 'vendor/build/disk/kwdata.kwsparse.gz'), data]);
     vm = await NativeMachine.start(options);
     await vm.ready();
+    // Keep an active 9p export when the process dies. SDK teardown must abort
+    // its connections before closing exports, without writing to a dead bridge.
+    await writeFile(join(dir, 'host-marker'), 'mounted-during-crash');
+    const mount = await vm.mount(dir, true);
+    const shared = await vm.exec('/bin/cat', [`${mount}/host-marker`]);
+    assert.equal(shared.exitCode, 0, shared.stderr);
+    assert.match(shared.stdout, /mounted-during-crash/);
     const marker = await vm.exec('/bin/sh', ['-c', 'echo durable-before-crash > ~/crash-marker; sync']);
     assert.equal(marker.exitCode, 0, marker.stderr);
     // Keep rewriting a different file while the native host is forcibly killed.

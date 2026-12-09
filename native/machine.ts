@@ -117,7 +117,7 @@ export class NativeMachine {
         vm.exited = new Promise(resolve => {
             const finish = (code: number) => {
                 if (vm.#ended) return;
-                vm.#ended = true; vm.#files?.close(); vm.vsock.shutdown('Native kernel exited');
+                vm.#ended = true; vm.vsock.shutdown('Native kernel exited'); vm.#files?.close();
                 vm.#socket?.destroy(); vm.#server.close(); resolve(code);
             };
             vm.child.on('error', error => { options.onLog?.(error.message); finish(255); });
