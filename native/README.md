@@ -59,19 +59,37 @@ then the host flushes and closes its disks. Exit codes are 0 (poweroff), 2
 
 Fetch the checksum-pinned Wasmtime C API with `python3 native/wasmtime-deps.py
 x86_64-linux` (or `x86_64-windows` / `aarch64-macos`). Pass the printed directory as
-`-DWASMTIME_ROOT=...` when configuring CMake. The runtime then compiles hot ARM64
+`-DWASMTIME_ROOT=...` when configuring CMake. With `--jit`, the runtime compiles hot ARM64
 blocks to native machine code using Cranelift. Its IR remains WebAssembly; the
 Linux kernel itself stays AOT C. Both tiers access the same guest memory.
-`--no-jit` selects the interpreter for comparison. A build without this dependency
+The interpreter is the default; `--no-jit` also selects it explicitly. A build without this dependency
 uses the interpreter. CMake copies the JIT shared library beside the executable.
 The Windows import library is `lib/wasmtime.dll.lib`, not the static `.lib`.
 
 Linux and Windows/Wine kernel tests passed with native JIT; the 5 GiB allocation
-test also passed with JIT. Kernel-suite timing is not a desktop benchmark.
+test also passed with JIT. Kernel-suite timing is not a desktop benchmark. The desktop exposes JIT as an
+experimental opt-in for a single CPU.
 Cranelift compilation and host-call overhead still need workload tuning; do not
 assume all applications are faster. `KW_NATIVE_JIT_TRACE=1` logs compilation and
 call samples for diagnosis. Wasmtime is pinned to 48.0.11 with its Apache-2.0
 license and LLVM exception.
+
+An exploratory run on Linux, Ryzen 7 3700X, with 4 GiB guest RAM and the same
+Debian image produced these wall-clock timings (`native/tests/benchmark.ts`):
+
+| Workload | 1 CPU interpreter | 1 CPU JIT | 2 CPUs interpreter |
+| --- | ---: | ---: | ---: |
+| Boot through systemd running | 11.32 s | 32.92 s | 8.42 s |
+| Compile a small C program with `cc -O2` | 1.63 s | 6.07 s | 1.74 s |
+| Run its 2 million integer iterations | 88 ms | 47 ms | 134 ms |
+| Start service and obtain VNC connection | 1.08 s | 3.14 s | 0.73 s |
+
+These are single exploratory samples, not statistical benchmarks or full desktop
+render timings. The two single-CPU runs used the same Clang `-O3` executable;
+the SMP executable used `-O2`. This supports keeping the interpreter as the
+default while JIT startup/compilation overhead is improved. Run with
+`NATIVE_JIT=0` for the UP interpreter; select the SMP executable through
+`NATIVE_EXE` and `NATIVE_CPUS=2` for multicore.
 
 ## Window with terminal and XFCE
 
@@ -109,6 +127,13 @@ it includes local paths and does not upload anything.
 Networking uses libslirp and the host's network directly, without a Wisp server.
 The guest does not get unrestricted access to host loopback services. Explicit
 TCP forwards use `--forward 8080:80`, bound only to host 127.0.0.1.
+
+The native runtime adds `kw.native=1` to the guest command line. A matching base
+image uses this to let Tailscale create its normal `tailscale0` TUN interface;
+the same image retains the existing userspace/SOCKS5 mode in browser guests.
+Install with the official script and authenticate with `sudo tailscale up`.
+Daemon startup and creation of the interface have been checked; authenticated
+peer traffic has not yet been validated in the native port.
 
 ## Import an existing browser disk
 

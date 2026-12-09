@@ -79,6 +79,7 @@ export class NativeMachine {
         if (!address || typeof address === 'string') throw new Error('Missing native bridge address');
         const args = ['--initrd', options.initrd, '--memory', String(options.memoryMiB ?? 2048), '--append', 'console=hvc0 kw.growdata=1', '--bridge', String(address.port)];
         if (options.cpus !== undefined) args.push('--cpus', String(options.cpus));
+        if (options.jit === true) args.push('--jit');
         if (options.jit === false) args.push('--no-jit');
         if (options.distro) args.push('--disk-ro', options.distro);
         if (options.data) args.push('--disk', options.data);

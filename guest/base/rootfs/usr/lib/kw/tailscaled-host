@@ -1,0 +1,10 @@
+#!/run/kw-lower/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 unkernel contributors
+
+# The native host can use the kernel TUN interface. Preserve the browser's
+# existing userspace proxy mode unless the native host identifies itself.
+case " $(/run/kw-lower/bin/busybox cat /proc/cmdline) " in
+    *" kw.native=1 "*) exec /usr/sbin/tailscaled "$@" ;;
+    *) exec /usr/sbin/tailscaled "$@" --tun=userspace-networking --socks5-server=127.0.0.1:1055 ;;
+esac

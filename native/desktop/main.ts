@@ -19,6 +19,7 @@ const root = path.resolve(__dirname, '../../..');
 const resources = process.env.KW_NATIVE_RESOURCES ?? path.join(process.resourcesPath, 'native');
 const executable = path.join(resources, process.platform === 'win32' ? 'unkernel-native.exe' : 'unkernel-native');
 const smpExecutable = path.join(resources, process.platform === 'win32' ? 'unkernel-native-smp.exe' : 'unkernel-native-smp');
+const hasJit = existsSync(path.join(resources, process.platform === 'win32' ? 'wasmtime.dll' : process.platform === 'darwin' ? 'libwasmtime.dylib' : 'libwasmtime.so'));
 const initrd = path.join(resources, 'base.cpio');
 const distro = path.join(resources, 'debian.erofs');
 const template = path.join(resources, 'kwdata.kwsparse.gz');
@@ -126,7 +127,7 @@ async function main() {
             void dialog.showMessageBox(window, {type: 'error', message: 'Debian did not shut down cleanly.', detail: 'The window is staying open so you can inspect the terminal and retry.', buttons: ['OK']});
         });
     });
-    ipcMain.handle('info', event => {trusted(event); return {maxMemory, maxCpus: existsSync(smpExecutable) ? Math.min(16, os.availableParallelism()) : 1, memory: Math.min(4096, Math.floor(maxMemory / 2)), ready: [executable, initrd, distro, template].every(existsSync), resources, root};});
+    ipcMain.handle('info', event => {trusted(event); return {maxMemory, hasJit, maxCpus: existsSync(smpExecutable) ? Math.min(16, os.availableParallelism()) : 1, memory: Math.min(4096, Math.floor(maxMemory / 2)), ready: [executable, initrd, distro, template].every(existsSync), resources, root};});
     ipcMain.handle('diagnostics', async event => {
         trusted(event);
         const selected = await dialog.showSaveDialog(window, {title: 'Export diagnostics (includes boot log and local paths)', defaultPath: 'unkernel-diagnostics.json', filters: [{name: 'JSON', extensions: ['json']}]});
@@ -156,12 +157,14 @@ async function main() {
         trusted(event); if (vm || booting) throw new Error('Debian is already running');
         const memory = options?.memory, gib = options?.diskGiB;
         const cpus = options?.cpus ?? 1;
+        const jit = options?.jit ?? false;
+        if (typeof jit !== 'boolean' || (jit && (!hasJit || cpus !== 1))) throw new Error('JIT requires the single-CPU JIT runtime');
         if (!Number.isInteger(memory) || memory < 512 || memory > maxMemory || !Number.isInteger(gib) || gib < 4 || gib > 1024) throw new Error('Invalid memory or disk size');
         if (!Number.isInteger(cpus) || cpus < 1 || cpus > Math.min(16, os.availableParallelism()) || (cpus > 1 && !existsSync(smpExecutable))) throw new Error('Requested CPU configuration is unavailable');
         booting = true;
         try {
             const data = await dataDisk(gib);
-            const current = await NativeMachine.start({executable: cpus > 1 ? smpExecutable : executable, initrd, distro, data, memoryMiB: memory, cpus,
+            const current = await NativeMachine.start({executable: cpus > 1 ? smpExecutable : executable, initrd, distro, data, memoryMiB: memory, cpus, jit: cpus === 1 && hasJit ? jit : undefined,
                 onConsole: report, onLog: report}); vm = current;
             void current.exited.then(code => { if (vm === current) vm = undefined; terminal = undefined; vnc?.close(); if (!window.isDestroyed()) window.webContents.send('exit', code); });
             await current.ready(); terminal = await current.terminal();

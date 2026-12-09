@@ -5,22 +5,28 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { NativeMachine } from '../machine.ts';
 const root = resolve(import.meta.dirname, '../..');
+const cpus = Number(process.env.NATIVE_CPUS ?? 1);
+const jit = cpus === 1 && process.env.NATIVE_JIT !== '0';
 const start = performance.now();
 const vm = await NativeMachine.start({
     executable: process.env.NATIVE_EXE ?? resolve(root, 'vendor/build/native/host/unkernel-native'),
-    initrd: process.env.NATIVE_INITRD ?? resolve(root, 'vendor/build/upstream-port/dec2-base/base.cpio'),
-    distro: process.env.NATIVE_DISTRO ?? resolve(root, 'vendor/build/upstream-port/distro/debian.erofs'),
-    memoryMiB: 4096, cpus: Number(process.env.NATIVE_CPUS ?? 1), timeout: 600,
-    jit: process.env.NATIVE_JIT === '0' ? false : undefined,
+    initrd: process.env.NATIVE_INITRD ?? resolve(root, 'vendor/build/initramfs/base.cpio'),
+    distro: process.env.NATIVE_DISTRO ?? resolve(root, 'vendor/build/distro/debian.erofs'),
+    memoryMiB: 4096, cpus, timeout: 600,
+    jit: cpus === 1 ? jit : undefined,
     onLog: text => process.stderr.write(text),
 });
-const measurements: Record<string, unknown> = {executable: process.env.NATIVE_EXE, cpus: process.env.NATIVE_CPUS ?? '1', jitDisabled: process.env.NATIVE_JIT === '0'};
+const measurements: Record<string, unknown> = {executable: process.env.NATIVE_EXE, cpus, jit};
 async function timed<T>(name: string, work: () => Promise<T>) {
     const start = performance.now(); const value = await work(); measurements[name] = Math.round(performance.now() - start); return value;
 }
 try {
     await vm.ready();
-    const ready = await vm.exec('/bin/systemctl', ['is-system-running', '--wait']);
+    let ready = await vm.exec('/bin/systemctl', ['is-system-running']);
+    for (let i = 0; i < 60 && ready.stdout.trim() !== 'running'; i++) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        ready = await vm.exec('/bin/systemctl', ['is-system-running']);
+    }
     assert.equal(ready.exitCode, 0, ready.stdout + ready.stderr);
     measurements.bootMs = Math.round(performance.now() - start);
     const source = '#include <stdint.h>\n#include <stdio.h>\nint main(void) { volatile uint64_t x=1; for(unsigned i=0;i<2000000;i++) x=x*6364136223846793005ULL+1; printf("%llu\\n",(unsigned long long)x); return 0; }\n';

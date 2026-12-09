@@ -14,15 +14,15 @@ const data = join(dir, 'data.img');
 let vm: NativeMachine | undefined;
 const options = {
     executable: process.env.NATIVE_EXE ?? join(root, 'vendor/build/native/host/unkernel-native'),
-    initrd: process.env.NATIVE_INITRD ?? join(root, 'vendor/build/upstream-port/dec2-base/base.cpio'),
-    distro: process.env.NATIVE_DISTRO ?? join(root, 'vendor/build/upstream-port/distro/debian.erofs'),
+    initrd: process.env.NATIVE_INITRD ?? join(root, 'vendor/build/initramfs/base.cpio'),
+    distro: process.env.NATIVE_DISTRO ?? join(root, 'vendor/build/distro/debian.erofs'),
     data, memoryMiB: 2048, cpus: Number(process.env.NATIVE_CPUS ?? 1), timeout: 180,
     onConsole: (text: string) => process.stdout.write(text),
     onLog: (text: string) => process.stderr.write(text),
 };
 try {
     execFileSync(process.env.PYTHON ?? 'python3', [join(root, 'native/disk.py'), 'kwsparse',
-        process.env.NATIVE_TEMPLATE ?? join(root, 'vendor/build/upstream-port/disk/kwdata.kwsparse.gz'), data]);
+        process.env.NATIVE_TEMPLATE ?? join(root, 'vendor/build/disk/kwdata.kwsparse.gz'), data]);
     vm = await NativeMachine.start(options);
     await vm.ready();
     const marker = await vm.exec('/bin/sh', ['-c', 'echo durable-before-crash > ~/crash-marker; sync']);

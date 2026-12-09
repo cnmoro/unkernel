@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [feat/native-desktop]
-    paths: ['native/**', '.github/workflows/native-desktop.yml']
+    paths: ['native/**', 'guest/base/pins.sh', '.github/workflows/native-desktop.yml']
 permissions:
   contents: read
 concurrency:
@@ -38,7 +38,8 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends clang-22 lld-22 llvm-22 cmake ninja-build flex bison bc m4 e2fsprogs patch libslirp-dev nsis
           echo /usr/lib/llvm-22/bin >> "$GITHUB_PATH"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: toolchain-cache
         with:
           path: |
             vendor/build/lld22/bin/lld
@@ -48,6 +49,21 @@ jobs:
         with:
           path: vendor/downloads
           key: native-downloads-${{ hashFiles('guest/**/pins.sh', 'kernel/tools/env.sh', 'native/*pins*') }}
+      - name: Verify guest input is still available
+        run: |
+          source guest/lib/env.sh
+          source guest/base/pins.sh
+          mkdir -p "$dl"
+          fetch_verified "$BUSYBOX_STATIC_URL" "$dl/$BUSYBOX_STATIC_APK" "$BUSYBOX_STATIC_SHA256"
+      - name: Build kernel toolchain
+        run: kernel/build.sh toolchain
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            vendor/build/lld22/bin/lld
+            vendor/toolchain/bin
+          key: native-toolchain-${{ hashFiles('kernel/build.sh', 'kernel/patches/llvm/**') }}
       - name: Build matching kernel and Debian assets
         run: |
           pnpm install --frozen-lockfile
@@ -148,7 +164,7 @@ jobs:
         run: |
           exe="$PWD/native-build/unkernel-native"
           if [ '${{ matrix.platform }}' = win32 ]; then exe="$(cygpath -m "$exe.exe")"; fi
-          "$exe" --initrd "$PWD/native-input/assets/base-test.cpio" --memory 1024 --append 'console=hvc0 rdinit=/usr/bin/kwtest' --timeout 180 > kwtest.log 2>&1
+          "$exe" --initrd "$PWD/native-input/assets/base-test.cpio" --memory 1024 --jit --append 'console=hvc0 rdinit=/usr/bin/kwtest' --timeout 180 > kwtest.log 2>&1
           grep -q 'kwtest: 0 failure(s)' kwtest.log
           node --test native/tests/import-folder.ts
           python -m unittest discover -s native/tests -p test_disk.py

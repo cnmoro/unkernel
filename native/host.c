@@ -9,7 +9,7 @@
 #include "bridge.h"
 #ifdef KW_NATIVE_JIT
 #include "jit.h"
-static int use_jit = 1, jit_ready;
+static int use_jit, jit_ready;
 #endif
 #include <errno.h>
 #include <inttypes.h>
@@ -415,10 +415,11 @@ static int native_main(int argc, char **argv) {
 #endif
     for (int i = 1; i < argc; i++) {
 #ifdef KW_NATIVE_JIT
+        if (!strcmp(argv[i], "--jit")) {use_jit = 1; continue;}
         if (!strcmp(argv[i], "--no-jit")) {use_jit = 0; continue;}
 #endif
         if (!strcmp(argv[i], "--help")) {
-            puts("unkernel-native --initrd FILE [--memory MiB] [--cpus N] [--append CMDLINE] [--disk-ro FILE] [--disk FILE] [--timeout SECONDS] [--forward HOST:GUEST] [--bridge PORT]\nunkernel-native --grow-disk FILE --size-gib N\nDisks are attached in argument order. Forward syntax has no spaces and binds only loopback. Multiple CPUs require an SMP build. JIT-enabled builds accept --no-jit."); return 0;
+            puts("unkernel-native --initrd FILE [--memory MiB] [--cpus N] [--append CMDLINE] [--disk-ro FILE] [--disk FILE] [--timeout SECONDS] [--forward HOST:GUEST] [--bridge PORT]\nunkernel-native --grow-disk FILE --size-gib N\nDisks are attached in argument order. Forward syntax has no spaces and binds only loopback. Multiple CPUs require an SMP build. Interpreter is the default. JIT-enabled builds accept --jit and --no-jit."); return 0;
         }
         if (i + 1 >= argc) fatal("missing option value");
         const char *key = argv[i++], *value = argv[i];
@@ -458,6 +459,10 @@ static int native_main(int argc, char **argv) {
         printf("Disk capacity: %" PRIu64 " bytes; boot with kw.growdata=1 to grow ext4\n", target); return 0;
     }
     if (sizeof(void *) != 8 || !wasm2c_kernel_is64_env_memory) fatal("64-bit host and Memory64 kernel required");
+    char *native_cmdline = malloc(strlen(cmdline) + 13);
+    if (!native_cmdline) fatal("cannot allocate command line");
+    snprintf(native_cmdline, strlen(cmdline) + 13, "kw.native=1 %s", cmdline);
+    cmdline = native_cmdline;
 #ifndef KW_NATIVE_SMP
     if (cpu_count != 1) fatal("multiple CPUs require an SMP runtime build");
 #endif
