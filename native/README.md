@@ -290,7 +290,26 @@ The crash test uses its own temporary disk, confirms an initial write, kills the
 host during subsequent writes and checks recovery of a previously synced marker.
 It does not simulate a host power failure or guarantee preservation of unsynced
 writes. The Tailscale test checks installation, `/dev/net/tun` and daemon startup;
-authenticated tailnet traffic requires a separate end-to-end check.
+authenticated peer traffic has also passed the separate `tailnet.ts` test:
+two disposable native Debian guests enroll with a local Headscale server and
+exchange HTTP through `tailscale0`. The observed path used Tailscale's São Paulo
+DERP relay; direct UDP connectivity and a personal Tailscale account login are
+not established by that result.
+
+The optional authenticated test needs a local Headscale binary. The Linux
+amd64 binary `headscale_0.29.5_linux_amd64` from the official
+[Headscale v0.29.5 release](https://github.com/juanfont/headscale/releases/tag/v0.29.5)
+has SHA-256 `e979d27fe17d924d33bb6ab7504f6338d0635989a0cfdcfbc0ceb637dbcbe980`.
+The test creates and removes its own control database and credentials, installs
+Tailscale in two temporary guests and never uses the host's Tailscale daemon.
+Control traffic goes through a private vsock proxy so the runtime's default
+host-loopback isolation remains enabled. Peer HTTP uses the guest TUN and native
+network. Public DERP relays can be used when a direct path is unavailable.
+
+```sh
+NATIVE_NETWORK_INSTALL=1 NATIVE_HEADSCALE=/absolute/path/to/headscale \
+  node native/tests/tailnet.ts
+```
 
 `node native/tests/browser-import.ts` installs a local Debian package in the
 Wasm guest using the production browser folder store, compacts it, imports it
@@ -331,7 +350,7 @@ configured size in `free` is not considered sufficient validation.
 | 3. More than 4 GiB RAM | Linux 32 GiB boot and 17 GiB allocation verified with UP interpreter and SMP JIT |
 | 4. Debian/systemd, then SMP | Linux 2/4-CPU kernel tests pass; 2-CPU systemd/network/desktop tests pass; Windows/Wine 2-CPU kernel tests pass; real Windows/Mac SMP pending |
 | 5. Persistent disk, import, growth | Wasm-to-native package/files/permissions import passes with original folder unchanged; Linux crash recovery, growth and automatic space reclamation pass |
-| 6. Local networking and mapped folders | HTTPS and folder tests pass; Tailscale installation/daemon startup pass on Linux; authenticated tailnet traffic pending |
+| 6. Local networking and mapped folders | HTTPS/folder tests and Tailscale installation/TUN pass; two authenticated native guests exchange HTTP through a controlled tailnet via DERP |
 | 7. Native JIT | UP and SMP implemented; Linux 2/4-CPU and Windows/Wine 2-CPU kernel tests pass; 5 GiB allocation verified with shared JIT memory; tuning in progress |
 | 8. Desktop window | Terminal/graphical session, resize, sharing, reboot and 8→12 GiB growth pass on Linux |
 | 9. Windows/macOS delivery | Windows cross-build/Wine tested; real Windows/Mac validation pending |
