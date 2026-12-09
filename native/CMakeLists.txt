@@ -2,7 +2,7 @@
 # Copyright (C) 2026 cnmoro
 cmake_minimum_required(VERSION 3.20)
 project(unkernel_native C)
-option(KW_NATIVE_ANDROID "Build the separate Android kernel ABI (headless validation only)" OFF)
+option(KW_NATIVE_ANDROID "Build the separate Android kernel ABI (experimental devices)" OFF)
 option(KW_NATIVE_SMP "Build against the shared-memory SMP kernel" OFF)
 set(CMAKE_C_STANDARD 11)
 set(WABT_ROOT "" CACHE PATH "Pinned WABT source tree")

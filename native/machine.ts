@@ -22,6 +22,7 @@ export interface NativeOptions {
     zramMiB?: number;
     jit?: boolean;
     timeout?: number;
+    onAudio?: (chunk: {event: number; rate: number; channels: number; format: number; data: Uint8Array}) => void;
     onFrame?: (frame: {width: number; height: number; rgba: Uint8Array}) => void;
     onConsole?: (data: string) => void;
     onLog?: (data: string) => void;
@@ -86,6 +87,11 @@ export class NativeMachine {
                             if (frame.row === height) {try {options.onFrame(frame);} catch (e) {options.onLog?.(String(e));} frame = undefined;}
                         }
                     }
+                    else if (msg[0] === 5 && length >= 17) {
+                        const event = msg.readUInt32LE(1), rate = msg.readUInt32LE(5), channels = msg.readUInt32LE(9), format = msg.readUInt32LE(13);
+                        if (event > 5 || (event !== 5 && length !== 17) || ((event === 2 || event === 5) && (rate < 8000 || rate > 48000 || channels < 1 || channels > 2 || (format !== 1 && format !== 2))) || (event === 5 && (length - 17) % (channels * (format === 2 ? 2 : 1)))) {socket.destroy(); return;}
+                        try {options.onAudio?.({event, rate, channels, format, data: new Uint8Array(msg.subarray(17))});} catch (e) {options.onLog?.(String(e));}
+                    }
                     else { socket.destroy(); return; }
                 }
             });
@@ -96,7 +102,7 @@ export class NativeMachine {
         const address = vm.#server.address();
         if (!address || typeof address === 'string') throw new Error('Missing native bridge address');
         const cmdline = vm.#guest === 'android'
-            ? 'console=hvc0 rdinit=/init printk.devkmsg=on kwinput.touch=1 kw.growdata=1 -- androidboot.hardware=virtio androidboot.selinux=permissive androidboot.verifiedbootstate=orange androidboot.lcd_density=160 androidboot.hwui_renderer=skiagl androidboot.nobootanim=1'
+            ? 'console=hvc0 rdinit=/init printk.devkmsg=on kwinput.touch=1 kw.smp=boot kw.growdata=1 -- androidboot.hardware=virtio androidboot.selinux=permissive androidboot.verifiedbootstate=orange androidboot.lcd_density=160 androidboot.hwui_renderer=skiagl androidboot.nobootanim=1'
             : `console=hvc0 kw.growdata=1 kw.zram=${options.zramMiB ?? 'auto'}`;
         const args = ['--initrd', options.initrd, '--memory', String(options.memoryMiB ?? 2048), '--append', cmdline, '--bridge', String(address.port)];
         if (options.cpus !== undefined) args.push('--cpus', String(options.cpus));
@@ -176,7 +182,10 @@ export class NativeMachine {
         const exp = this.#files.add(guarded, {readOnly});
         const path = `/mnt/folder${++this.#mountCount}`;
         try {
-            const result = await this.exec('/usr/bin/kw9p', [exp.name, path, ...(readOnly ? ['ro'] : [])], {user: 'root'});
+            const args = [exp.name, path, ...(readOnly ? ['ro'] : [])];
+            const result = this.#guest === 'android'
+                ? await this.exec('/usr/bin/kwbox', ['9p', ...args], {user: 'root'})
+                : await this.exec('/usr/bin/kw9p', args, {user: 'root'});
             if (result.exitCode !== 0) throw new Error(result.stderr || 'Folder mount failed');
         } catch (error) { exp.remove(); throw error; }
         return path;

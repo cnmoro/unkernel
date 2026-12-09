@@ -77,8 +77,10 @@ static uint32_t pending_irqs(void) {
 void *native_guest_range(uint64_t offset, uint64_t size) {
     return offset <= env.memory.size && size <= env.memory.size - offset ? (void *)(env.memory.data + offset) : NULL;
 }
+#ifndef KW_NATIVE_SMP
 void native_device_lock(void) {device_lock();}
 void native_device_unlock(void) {device_unlock();}
+#endif
 void native_device_irq(uint32_t mask) {
     if (!kernel.w2c_wasm_host_irqs) return;
 #ifdef KW_NATIVE_SMP
@@ -434,9 +436,31 @@ void w2c_unkernel_wasm_driver_shm_attach(struct w2c_unkernel *h, u32 id, u32 a, 
 void w2c_unkernel_wasm_driver_shm_detach(struct w2c_unkernel *h, u32 id) {}
 void w2c_unkernel_wasm_driver_shm_reply(struct w2c_unkernel *h, u32 id, u32 status) {}
 u32 w2c_unkernel_wasm_driver_shm_request(struct w2c_unkernel *h, u64 p, u32 n) { return 0; }
+#ifdef KW_NATIVE_ANDROID
+static uint32_t audio_rate, audio_channels, audio_format;
+static int audio_playing;
+u64 w2c_unkernel_wasm_driver_sound_init(struct w2c_unkernel *h) {return bridge_ready() ? 48000 : (uint64_t)-19;}
+void w2c_unkernel_wasm_driver_sound_event(struct w2c_unkernel *h, u32 event, u32 rate, u32 channels, u32 format) {
+    device_lock();
+    if (event == 2) {
+        audio_rate = audio_channels = audio_format = 0;
+        if (rate >= 8000 && rate <= 48000 && channels >= 1 && channels <= 2 && (format == 1 || format == 2)) {audio_rate = rate; audio_channels = channels; audio_format = format;}
+    }
+    if (event == 3) audio_playing = 1;
+    if (event == 0 || event == 4) audio_playing = 0;
+    bridge_audio(event, rate, channels, format, NULL, 0);
+    device_unlock();
+}
+u64 w2c_unkernel_wasm_driver_sound_write(struct w2c_unkernel *h, u64 p, u64 n) {
+    device_lock();
+    if (audio_playing && audio_rate && n <= 65536) bridge_audio(5, audio_rate, audio_channels, audio_format, mem(p, n), n);
+    device_unlock(); return 0; /* the renderer owns its bounded playback delay */
+}
+#else
 u64 w2c_unkernel_wasm_driver_sound_init(struct w2c_unkernel *h) { return (uint64_t)-19; }
 void w2c_unkernel_wasm_driver_sound_event(struct w2c_unkernel *h, u32 a, u32 b, u32 c, u32 d) {}
 u64 w2c_unkernel_wasm_driver_sound_write(struct w2c_unkernel *h, u64 p, u64 n) { return (uint64_t)-19; }
+#endif
 u32 w2c_unkernel_wasm_driver_vsock_init(struct w2c_unkernel *h, u32 a, u32 b) { device_lock(); u32 result = bridge_init(a, b); device_unlock(); return result; }
 u32 w2c_unkernel_wasm_driver_vsock_keep(struct w2c_unkernel *h, u32 a, u32 b) { device_lock(); u32 result = 0; device_unlock(); return result; }
 u32 w2c_unkernel_wasm_driver_vsock_recv(struct w2c_unkernel *h, u64 p, u32 n) { device_lock(); u32 result = bridge_receive(p ? mem(p, n) : NULL, n); device_unlock(); return result; }
@@ -477,7 +501,7 @@ static int native_main(int argc, char **argv) {
         return 0;
     }
 #ifdef KW_NATIVE_ANDROID
-    fprintf(stderr, "native: Android experimental software graphics; audio is unavailable\n");
+    fprintf(stderr, "native: Android experimental software graphics and PCM playback\n");
 #endif
     uint64_t mib = 512, seconds = 0, grow_gib = 0; const char *initrd_path = NULL, *grow_path = NULL, *sparse_path = NULL;
     atexit(cleanup);

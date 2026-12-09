@@ -63,6 +63,8 @@ if [[ ! -f "$generated/input.sha256" ]] || [[ $(cat "$generated/input.sha256") !
     trap - EXIT
 fi
 [[ ${KW_NATIVE_GENERATE_ONLY:-0} == 1 ]] && exit 0
-cmake -S "$root/native" -B "$out/host$suffix" -DWABT_ROOT="$src" -DKERNEL_C_DIR="$generated" -DKW_NATIVE_SMP="$smp" -DKW_NATIVE_ANDROID="$android" -DCMAKE_BUILD_TYPE=Release
+cmake_flags=()
+[[ -n ${KW_NATIVE_CFLAGS:-} ]] && cmake_flags+=("-DCMAKE_C_FLAGS_RELEASE=$KW_NATIVE_CFLAGS")
+cmake -S "$root/native" -B "$out/host$suffix" -DWABT_ROOT="$src" -DKERNEL_C_DIR="$generated" -DKW_NATIVE_SMP="$smp" -DKW_NATIVE_ANDROID="$android" -DCMAKE_BUILD_TYPE=Release "${cmake_flags[@]}"
 cmake --build "$out/host$suffix" -j "$jobs"
 echo "Built $out/host$suffix/$runtime"

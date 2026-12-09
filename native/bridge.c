@@ -74,6 +74,16 @@ int bridge_send(const void *header, const void *data, uint32_t len) {
     memcpy(packet + 1, header, 44); memcpy(packet + 45, data, len);
     return queue(packet, len + 45, 1);
 }
+int bridge_audio(uint32_t event, uint32_t rate, uint32_t channels, uint32_t format, const void *data, uint32_t size) {
+    if (!bridge_ready()) return -19;
+    if (event > 5 || size > 65536 || (size && (!data || event != 5))) return -22;
+    if ((event == 2 || event == 5) && (rate < 8000 || rate > 48000 || channels < 1 || channels > 2 || (format != 1 && format != 2))) return -22;
+    if (event == 5 && size % (channels * (format == 2 ? 2 : 1))) return -22;
+    uint8_t packet[FRAME_MAX]; packet[0] = 5;
+    memcpy(packet + 1, &event, 4); memcpy(packet + 5, &rate, 4); memcpy(packet + 9, &channels, 4); memcpy(packet + 13, &format, 4);
+    if (size) memcpy(packet + 17, data, size);
+    return queue(packet, 17 + size, 1);
+}
 int bridge_frame(const uint8_t *rgba, uint32_t width, uint32_t height, uint32_t sequence) {
     if (!bridge_ready()) return -19;
     if (!width || !height || width > 1280 || height > 1280) return -22;

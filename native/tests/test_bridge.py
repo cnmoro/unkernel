@@ -22,6 +22,7 @@ class Bridge(unittest.TestCase):
         cls.lib = c.CDLL(str(library))
         cls.lib.bridge_open.argtypes = [c.c_uint, c.c_char_p]
         cls.lib.bridge_input_read.argtypes = [c.c_void_p, c.c_uint]
+        cls.lib.bridge_audio.argtypes = [c.c_uint, c.c_uint, c.c_uint, c.c_uint, c.c_void_p, c.c_uint]
         cls.lib.bridge_frame.argtypes = [c.c_void_p, c.c_uint, c.c_uint, c.c_uint]
 
     @classmethod
@@ -79,6 +80,18 @@ class Bridge(unittest.TestCase):
         event = struct.pack('<HHHHi', 0, 0, 0, 0, 0)
         self.assertGreater(self.send(b'\x04' + event * 4096), 0)
         self.assertEqual(self.send(b'\x04' + event), -1)
+
+    def test_pcm_preserves_stereo_samples(self):
+        samples = struct.pack('<hhhh', 8000, -8000, -8000, 8000)
+        self.assertEqual(self.lib.bridge_audio(5, 48000, 2, 2, c.c_char_p(samples), len(samples)), 0)
+        self.lib.bridge_poll()
+        size, = struct.unpack('<I', self.read(4))
+        payload = self.read(size)
+        self.assertEqual(payload[0], 5)
+        self.assertEqual(struct.unpack('<IIII', payload[1:17]), (5, 48000, 2, 2))
+        self.assertEqual(payload[17:], samples)
+        self.assertEqual(self.lib.bridge_audio(5, 48000, 0, 2, None, 0), -22)
+        self.assertEqual(self.lib.bridge_audio(5, 48000, 2, 2, c.c_char_p(samples), 3), -22)
 
     def test_rgba_rows_reassemble(self):
         width, height = 480, 80

@@ -86,7 +86,7 @@ jobs:
           kernel/build.sh datadisk
           kernel/build.sh base
           kernel/build.sh distro debian
-          native/build.sh
+          CC=clang KW_NATIVE_CFLAGS='-O2 -DNDEBUG' native/build.sh
           kernel/build.sh smp
           KW_NATIVE_SMP=1 KW_NATIVE_GENERATE_ONLY=1 native/build.sh
       - name: Migrate installed packages from browser storage
@@ -202,6 +202,7 @@ jobs:
           if [ '${{ matrix.platform }}' = win32 ]; then smp="$(cygpath -m "$smp.exe")"; fi
           "$smp" --initrd "$PWD/native-input/assets/base-test.cpio" --memory 1024 --cpus 2 --jit --append 'console=hvc0 rdinit=/usr/bin/kwtest' --timeout 180 > kwtest-smp.log 2>&1
           grep -q 'kwtest: 0 failure(s)' kwtest-smp.log
+          grep -q 'ok   smp: 2 CPUs' kwtest-smp.log
           export NATIVE_EXE="$smp" NATIVE_CPUS=2 NATIVE_JIT=1
           node native/tests/integration.ts > integration-smp.log 2>&1
           export NATIVE_TEMPLATE="$PWD/native-input/assets/kwdata.kwsparse.gz" PYTHON=python

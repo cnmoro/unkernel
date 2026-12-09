@@ -100,12 +100,27 @@ It transports RGBA frames over the authenticated local connection and accepts
 keyboard/tablet events. Queue bounds and pixel transfers pass sanitizer tests;
 framing, input order and queue limits pass loopback tests. A real Android image
 reaches SurfaceFlinger and produces a blank frame; full launcher boot is still
-under investigation. Camera and audio are explicitly unavailable.
-The Linux UP interpreter and JIT passed Android's kernel suite; the JIT also
+under investigation. Camera and microphone are explicitly unavailable. PCM playback now passes a
+guest-to-host sample check (48,000 stereo frames); audible playback in the window
+is not implemented yet.
+The Linux UP interpreter and JIT, plus the two-CPU JIT, passed Android's kernel suite; the JIT also
 wrote and verified 5 GiB in an 8 GiB guest, including pages above 4 GiB. This is
 not an Android launcher/GUI boot and must not be described as a completed native
 Android port. The Debian window checks the runtime's reported guest ABI and
 refuses an Android executable. Keep all images and saved disks separate.
+
+For the Android SMP kernel, include `kw.smp=boot` when running `kwtest`: this
+kernel otherwise defers bringing up secondary CPUs until an idle period, allowing
+a short test to finish on one CPU. The native Android SDK sets this parameter.
+Its two-CPU test passed concurrent atomics, migration and cross-CPU JIT code
+invalidation. `native/tests/audio.ts` checks the PCM transport using the Android
+base without a distro; `native/tests/android.ts` is the full launcher/reboot test,
+which is still pending a passing run. Both accept `NATIVE_EXE` and `NATIVE_INITRD`;
+the latter also accepts `NATIVE_DISTRO`, `NATIVE_TEMPLATE` and `NATIVE_CPUS`.
+
+Use `CC=clang KW_NATIVE_CFLAGS='-O2 -DNDEBUG' native/build.sh` for a fresh native
+build with Clang and lower optimization cost. CI uses this for its Linux test
+runtime; flags apply only to native compilation, not to browser assets.
 
 ## Optional native CPU JIT
 
@@ -358,7 +373,7 @@ configured size in `free` is not considered sufficient validation.
 | 7. Native JIT | UP and SMP implemented; Linux 2/4-CPU and Windows/Wine 2-CPU kernel tests pass; 5 GiB allocation verified with shared JIT memory; tuning in progress |
 | 8. Desktop window | Terminal/graphical session, resize, sharing, reboot and 8→12 GiB growth pass on Linux |
 | 9. Windows/macOS delivery | Windows cross-build/Wine tested; real Windows/Mac validation pending |
-| 10. Native Android | Separate kernel ABI and UP CPU/JIT tests pass, including 5 GiB allocation; experimental 2D GPU and input transport implemented, full Android session/UI/audio pending |
+| 10. Native Android | Separate kernel ABI and UP CPU/JIT tests pass, including 5 GiB allocation; experimental 2D GPU and input transport implemented, stereo PCM transport passes; full Android session/UI integration pending |
 
 Measurements above are development checks from December 2026. Wine tests cover
 the Windows native executable; they do not establish that the Windows Electron

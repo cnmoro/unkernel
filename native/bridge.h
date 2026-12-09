@@ -9,6 +9,7 @@ void bridge_close(void);
 int bridge_ready(void);
 int bridge_init(uint32_t cid, uint32_t max);
 int bridge_poll(void);
+int bridge_audio(uint32_t event, uint32_t rate, uint32_t channels, uint32_t format, const void *data, uint32_t size);
 int bridge_frame(const uint8_t *rgba, uint32_t width, uint32_t height, uint32_t sequence);
 int bridge_send(const void *header, const void *data, uint32_t len);
 uint32_t bridge_rx_size(void);
