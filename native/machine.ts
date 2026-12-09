@@ -10,6 +10,7 @@ import { execSubprocess, spawnPty, connectGuest, type ExecOptions } from '../js/
 import { serve9p, type P9Server } from '../js/core/9p.ts';
 import { nodeFs } from '../js/node/nodefs.ts';
 import { FsError, type Fs } from '../js/core/fs.ts';
+import {configureXfce} from './xfce.ts';
 
 export interface NativeOptions {
     executable: string;
@@ -21,6 +22,7 @@ export interface NativeOptions {
     cpus?: number;
     zramMiB?: number;
     jit?: boolean;
+    tap?: string;
     timeout?: number;
     onAudio?: (chunk: {event: number; rate: number; channels: number; format: number; data: Uint8Array}) => void;
     onFrame?: (frame: {width: number; height: number; rgba: Uint8Array}) => void;
@@ -49,6 +51,7 @@ export class NativeMachine {
     }
 
     static async start(options: NativeOptions): Promise<NativeMachine> {
+        if (options.tap !== undefined && !/^\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}$/i.test(options.tap)) throw new Error('Invalid TAP adapter GUID');
         if (options.zramMiB !== undefined && (!Number.isInteger(options.zramMiB) || options.zramMiB < 0 || options.zramMiB > Math.min(262144, options.memoryMiB ?? 2048)))
             throw new Error('Compressed swap capacity must be between 0 and guest RAM in MiB');
         const vm = new NativeMachine();
@@ -106,6 +109,7 @@ export class NativeMachine {
             ? 'console=hvc0 rdinit=/init printk.devkmsg=on kwinput.touch=1 kw.smp=boot kw.growdata=1 -- androidboot.kw_native=1 androidboot.hardware=virtio androidboot.selinux=permissive androidboot.verifiedbootstate=orange androidboot.lcd_density=160 androidboot.hwui_renderer=skiagl androidboot.nobootanim=1'
             : `console=hvc0 kw.growdata=1 kw.zram=${options.zramMiB ?? 'auto'}`;
         const args = ['--initrd', options.initrd, '--memory', String(options.memoryMiB ?? 2048), '--append', cmdline, '--bridge', String(address.port)];
+        if (options.tap) args.push('--tap', options.tap);
         if (options.cpus !== undefined) args.push('--cpus', String(options.cpus));
         if (options.jit === true) args.push('--jit');
         if (options.jit === false) args.push('--no-jit');
@@ -156,12 +160,35 @@ export class NativeMachine {
     }
     terminal(cols = 100, rows = 30) { return spawnPty(this.vsock, this.#guest === 'android' ? '/system/bin/sh' : undefined, [], {cols, rows, ...(this.#guest === 'android' ? {user: 'root'} : {})}); }
     connect(port: number) { return connectGuest(this.vsock, port); }
+    async lanDhcp() {
+        // The image's one-shot DHCP is sufficient for NAT. A router lease
+        // needs retries while the bridge comes up, and renewal for long runs.
+        const result = await this.exec('/usr/bin/systemd-run', ['--unit=unkernel-lan-dhcp', '--property=Restart=always', '--property=RestartSec=5',
+            '/run/kw-lower/bin/busybox', 'udhcpc', '-f', '-i', 'eth0', '-s', '/usr/lib/kw/udhcpc', '-t', '5', '-T', '3', '-A', '10'], {user: 'root'});
+        if (result.exitCode !== 0) throw new Error(result.stderr || 'Could not start LAN DHCP renewal');
+    }
+    async desktopSettings(outlines: boolean) {
+        const result = await this.exec('/usr/bin/python3', ['-c', configureXfce, outlines ? 'true' : 'false'], {user: 'user', timeout: 65000});
+        if (result.exitCode !== 0) throw new Error(result.stderr || 'Could not apply XFCE display settings');
+        return result.stdout;
+    }
     async desktop() {
         const result = await this.exec('/bin/systemctl', ['start', 'kw-desktop.service'], {user: 'root'});
         if (result.exitCode !== 0) throw new Error(result.stderr || 'Could not start XFCE');
         const end = Date.now() + 60000;
         while (Date.now() < end && !this.#ended) {
-            try { return await this.connect(5901); }
+            try {
+                const socket = await this.connect(5901);
+                try {
+                    // X11 PRIMARY is a selection, not Ctrl+C's CLIPBOARD.
+                    // Updating PRIMARY here would deselect the user's text
+                    // just before Ctrl+V, turning replacement into insertion.
+                    const config = await this.exec('/usr/bin/tigervncconfig', ['-display', ':1', '-set', 'SendPrimary=0', 'SetPrimary=0'],
+                        {user: 'root', env: {XAUTHORITY: '/run/kw-desktop/Xauthority'}, timeout: 15000});
+                    if (config.exitCode !== 0) throw new Error(config.stderr || 'Could not configure desktop clipboard');
+                    return socket;
+                } catch (error) {await socket.close(); throw error;}
+            }
             catch (error) { if ((error as {code?: string}).code !== 'ECONNREFUSED') throw error; }
             await new Promise(resolve => setTimeout(resolve, 250));
         }

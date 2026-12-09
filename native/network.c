@@ -2,11 +2,13 @@
  * Copyright (C) 2026 cnmoro
  * Local user-mode TCP/UDP networking, without a Wisp relay. */
 #include "network.h"
+#include "ethernet.h"
 #include <slirp/libslirp.h>
 #include "platform.h"
 #ifndef _WIN32
 #include <poll.h>
 #else
+#include "tap-windows.h"
 #define poll WSAPoll
 #endif
 #include <stdio.h>
@@ -15,6 +17,9 @@
 #include <time.h>
 
 static Slirp *stack;
+static int bridged;
+static uint8_t guest_mac[6] = {2, 0, 0, 0, 0, 15};
+const uint8_t *net_mac(void) {return guest_mac;}
 struct packet { struct packet *next; size_t len; uint8_t data[]; };
 static struct packet *first, *last;
 static size_t queued;
@@ -87,10 +92,21 @@ static int get_events(int index, void *opaque) {
     if (r & POLLHUP) e |= SLIRP_POLL_HUP;
     return e;
 }
-int net_open(void) {
+#ifdef _WIN32
+static void tap_receive(const uint8_t *data, size_t len) {receive_packet(data, len, NULL);}
+#endif
+int net_open(const char *tap) {
 #ifdef _WIN32
     WSADATA data; if (WSAStartup(MAKEWORD(2, 2), &data)) return -1;
 #endif
+    if (tap) {
+#ifdef _WIN32
+        if (tap_open(tap, guest_mac)) return -1;
+        bridged = 1; return 0;
+#else
+        fprintf(stderr, "native: TAP bridging is available only on Windows\n"); return -1;
+#endif
+    }
     SlirpConfig cfg = { .version = 4, .in_enabled = true, .disable_host_loopback = true };
 #ifdef _WIN32
     cfg.version = 6; /* Socket-sized callbacks were introduced in config v6. */
@@ -112,6 +128,9 @@ int net_open(void) {
     stack = slirp_new(&cfg, &cb, NULL); return stack ? 0 : -1;
 }
 void net_poll(void) {
+#ifdef _WIN32
+    if (bridged) {tap_poll(tap_receive); return;}
+#endif
     if (!stack) return;
     int64_t now = clock_ns(NULL) / 1000000;
     for (;;) {
@@ -130,31 +149,13 @@ void net_poll(void) {
     int result = nfds ? poll(fds, nfds, 0) : 0;
     slirp_pollfds_poll(stack, result < 0, get_events, NULL);
 }
-static unsigned sum16(const uint8_t *p, size_t n, unsigned sum) {
-    while (n > 1) { sum += ((unsigned)p[0] << 8) | p[1]; p += 2; n -= 2; }
-    if (n) sum += (unsigned)p[0] << 8;
-    return sum;
-}
-static unsigned fold(unsigned sum) { while (sum >> 16) sum = (sum & 65535) + (sum >> 16); return (~sum) & 65535; }
 int net_send(const uint8_t *data, size_t len) {
-    if (!stack || len < 14 || len > 65550) return -1;
+    if ((!stack && !bridged) || len < 14 || len > 65550) return -1;
+#ifdef _WIN32
+    if (bridged) return ethernet_send(data, len, tap_mtu(), tap_send);
+#endif
     uint8_t frame[65550]; memcpy(frame, data, len);
-    /* kwnet advertises checksum offload. Complete IPv4 TCP/UDP checksums
-       before presenting the packet to a conventional Ethernet stack. */
-    if (frame[12] == 8 && frame[13] == 0 && len >= 34) {
-        uint8_t *ip = frame + 14;
-        unsigned ihl = (ip[0] & 15) * 4, total = ((unsigned)ip[2] << 8) | ip[3];
-        if (ihl < 20 || total < ihl || total > len - 14) return -1;
-        ip[10] = ip[11] = 0; unsigned cs = fold(sum16(ip, ihl, 0)); ip[10] = cs >> 8; ip[11] = cs;
-        if (!(ip[6] & 0x3f) && !ip[7] && (ip[9] == 6 || ip[9] == 17)) {
-            unsigned n = total - ihl, off = ip[9] == 6 ? 16 : 6;
-            if (n < off + 2) return -1;
-            uint8_t *l4 = ip + ihl; l4[off] = l4[off + 1] = 0;
-            cs = fold(sum16(l4, n, sum16(ip + 12, 8, ip[9] + n)));
-            if (!cs && ip[9] == 17) cs = 65535;
-            l4[off] = cs >> 8; l4[off + 1] = cs;
-        }
-    }
+    if (ethernet_checksums(frame, len)) return -1;
     slirp_input(stack, frame, len); return 0;
 }
 size_t net_rx_size(void) { return first ? first->len : 0; }
@@ -165,11 +166,16 @@ size_t net_receive(uint8_t *out, size_t max) {
     queued -= n; free(p); return n;
 }
 int net_forward(unsigned host, unsigned guest) {
+    if (!stack) return -1;
     struct in_addr bind, destination;
     inet_pton(AF_INET, "127.0.0.1", &bind); inet_pton(AF_INET, "10.0.2.15", &destination);
     return slirp_add_hostfwd(stack, 0, bind, host, destination, guest);
 }
 void net_close(void) {
+#ifdef _WIN32
+    if (bridged) tap_close();
+#endif
+    bridged = 0;
     if (stack) { slirp_cleanup(stack); stack = NULL; }
     while (first) { struct packet *p = first; first = p->next; free(p); }
     last = NULL; queued = 0; free(fds); fds = NULL; nfds = capacity = 0;

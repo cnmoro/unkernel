@@ -2,6 +2,8 @@
 // Copyright (C) 2026 cnmoro
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('nativeLinux', {
+  tapAdapters: () => ipcRenderer.invoke('tap-adapters'),
+  networkSetup: action => ipcRenderer.invoke('network-setup', action),
   info: () => ipcRenderer.invoke('info'),
   diagnostics: () => ipcRenderer.invoke('diagnostics'),
   chooseStorage: () => ipcRenderer.invoke('choose-storage'),
@@ -11,13 +13,15 @@ contextBridge.exposeInMainWorld('nativeLinux', {
   input: events => ipcRenderer.send('android-input', events),
   audioAck: () => ipcRenderer.send('android-audio-ack'),
   frameAck: () => ipcRenderer.send('android-frame-ack'),
-  desktop: () => ipcRenderer.invoke('desktop'),
+  desktop: outlines => ipcRenderer.invoke('desktop', outlines),
+  clipboardState: (active, enabled) => ipcRenderer.invoke('clipboard-state', active, enabled),
+  clipboardWrite: text => ipcRenderer.invoke('clipboard-write', text),
   mount: readOnly => ipcRenderer.invoke('mount', readOnly),
   shutdown: () => ipcRenderer.invoke('shutdown'),
   write: data => ipcRenderer.send('terminal-write', data),
   resize: (cols, rows) => ipcRenderer.send('terminal-resize', cols, rows),
   on: (event, callback) => {
-    if (!['terminal', 'log', 'exit', 'boot-failed-running', 'android-frame', 'android-audio'].includes(event)) throw new Error('Unsupported event');
+    if (!['terminal', 'log', 'exit', 'boot-failed-running', 'android-frame', 'android-audio', 'host-clipboard', 'desktop-clipboard-shortcut'].includes(event)) throw new Error('Unsupported event');
     const listener = (_, value) => callback(value);
     ipcRenderer.on(event, listener);
     return () => ipcRenderer.removeListener(event, listener);

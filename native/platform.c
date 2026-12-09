@@ -10,20 +10,27 @@
 #include <windows.h>
 #include <winioctl.h>
 #include <bcrypt.h>
+#include <mmsystem.h>
 #include <io.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 static HANDLE input, output;
 static DWORD in_mode, out_mode;
-static int restore_in, restore_out;
+static int restore_in, restore_out, fast_timer;
+static INIT_ONCE clock_once = INIT_ONCE_STATIC_INIT;
+static LARGE_INTEGER clock_frequency;
+static BOOL CALLBACK initialize_clock(PINIT_ONCE once, PVOID parameter, PVOID *context) {
+    return QueryPerformanceFrequency(&clock_frequency);
+}
 uint64_t native_clock(int realtime) {
     if (realtime) {
         FILETIME ft; GetSystemTimePreciseAsFileTime(&ft);
         uint64_t ticks = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
         return (ticks - 116444736000000000ULL) * 100;
     }
-    LARGE_INTEGER n, f; QueryPerformanceCounter(&n); QueryPerformanceFrequency(&f);
-    return (n.QuadPart / f.QuadPart) * 1000000000ULL + (n.QuadPart % f.QuadPart) * 1000000000ULL / f.QuadPart;
+    InitOnceExecuteOnce(&clock_once, initialize_clock, NULL, NULL);
+    LARGE_INTEGER n; QueryPerformanceCounter(&n);
+    return (n.QuadPart / clock_frequency.QuadPart) * 1000000000ULL + (n.QuadPart % clock_frequency.QuadPart) * 1000000000ULL / clock_frequency.QuadPart;
 }
 int native_random(void *out, size_t len) {
     while (len) { ULONG n = len > 1048576 ? 1048576 : (ULONG)len;
@@ -32,6 +39,10 @@ int native_random(void *out, size_t len) {
     } return 0;
 }
 void native_console_open(void) {
+    /* Guest scheduling and display I/O request millisecond waits. Windows'
+       default coarse tick can multiply each of those waits. Scope the finer
+       resolution to the running VM and release it on clean exit. */
+    fast_timer = timeBeginPeriod(1) == TIMERR_NOERROR;
     input = GetStdHandle(STD_INPUT_HANDLE); output = GetStdHandle(STD_OUTPUT_HANDLE);
     restore_in = GetConsoleMode(input, &in_mode);
     restore_out = GetConsoleMode(output, &out_mode);
@@ -40,6 +51,7 @@ void native_console_open(void) {
     _setmode(0, _O_BINARY); _setmode(1, _O_BINARY); _setmode(2, _O_BINARY);
 }
 void native_console_close(void) {
+    if (fast_timer) {timeEndPeriod(1); fast_timer = 0;}
     if (restore_in) SetConsoleMode(input, in_mode);
     if (restore_out) SetConsoleMode(output, out_mode);
 }

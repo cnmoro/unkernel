@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 cnmoro
+// Real xfwm4 dragging and GTK clipboard shortcuts, not child-window animation.
+const {_electron: electron} = require('playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises'), path = require('node:path'), os = require('node:os');
+(async () => {
+    const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'native-interaction-'));
+    let app, savedClipboard;
+    async function state(predicate = () => true, timeout = 90000) {
+        const end = Date.now() + timeout;
+        while (Date.now() < end) {
+            try {const value = JSON.parse(await fs.readFile(path.join(folder, 'state.json'), 'utf8')); if (predicate(value)) return value;} catch {}
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        throw new Error('GTK probe state timed out: ' + await fs.readFile(path.join(folder, 'error.txt'), 'utf8').catch(() => 'no helper error'));
+    }
+    try {
+        await fs.copyFile(path.join(__dirname, '../tests/desktop-interaction.py'), path.join(folder, 'probe.py'));
+        app = await electron.launch(process.env.NATIVE_DESKTOP_EXE
+            ? {executablePath: process.env.NATIVE_DESKTOP_EXE, args: [`--user-data-dir=${folder}/profile`], env: {...process.env}}
+            : {args: [__dirname, `--user-data-dir=${folder}/profile`], env: {...process.env}});
+        await app.evaluate(({dialog, BrowserWindow}, folder) => {dialog.showOpenDialog = async () => ({canceled: false, filePaths: [folder]}); BrowserWindow.getAllWindows()[0].focus();}, folder);
+        const page = await app.firstWindow(); page.setDefaultTimeout(60000);
+        await app.evaluate(({BrowserWindow}) => {globalThis.testInputs=[];BrowserWindow.getAllWindows()[0].webContents.on('before-input-event', (_, input) => {globalThis.testInputs.push({type: input.type, key: input.key, control: input.control});});});
+        await page.evaluate(() => {
+            window.testClipboard=[]; window.testWire=[];
+            window.nativeLinux.on('host-clipboard', text => window.testClipboard.push({hostTextLength:text.length}));
+            window.nativeLinux.on('desktop-clipboard-shortcut', value => window.testClipboard.push({shortcut:value.key,textLength:value.text?.length}));
+            const send=WebSocket.prototype.send;
+            WebSocket.prototype.send=function(data){const b=data instanceof ArrayBuffer?new Uint8Array(data):new Uint8Array(data.buffer,data.byteOffset,data.byteLength);window.testWire.push({type:b[0],length:b.length,bytes:[...b.slice(0,[4,255].includes(b[0])?12:2)]});return send.call(this,data);};
+        });
+        const errors = []; page.on('pageerror', e => errors.push(e.message));
+        await page.waitForFunction(() => !document.querySelector('#boot').disabled);
+        await page.locator('#memory').fill(String(Math.min(Number(await page.locator('#memory').getAttribute('max')), Number(process.env.NATIVE_MEMORY_MIB ?? 8192))));
+        await page.locator('#cpus').fill(String(Math.min(Number(await page.locator('#cpus').getAttribute('max')), Number(process.env.NATIVE_CPUS ?? 4))));
+        await page.locator('#light-drag').setChecked(process.env.INTERACTION_OUTLINES === '1');
+        if (process.env.NATIVE_JIT === '1') await page.locator('#jit').check();
+        await page.locator('#auto-desktop').check(); await page.locator('#boot').click();
+        await page.waitForFunction(() => document.querySelector('#status').textContent === 'Running', {}, {timeout: 240000});
+        await page.locator('#readonly').uncheck(); await page.locator('#mount').click();
+        await page.waitForFunction(() => document.querySelector('#status').textContent.includes('/mnt/folder1'));
+        await new Promise(resolve => setTimeout(resolve, Number(process.env.INTERACTION_SETTLE_MS ?? 120000)));
+        await page.evaluate(() => {const c=document.querySelector('#desktop canvas');window.interactionReference=c.getContext('2d').getImageData(0,0,c.width,c.height);});
+        await page.evaluate(() => window.nativeLinux.write('DISPLAY=:1 XAUTHORITY=/run/kw-desktop/Xauthority python3 /mnt/folder1/probe.py /mnt/folder1 > /mnt/folder1/probe.log 2>&1\r'));
+        let initial = await state();
+        console.log('INTERACTION_CONFIG', JSON.stringify({cpus: await page.locator('#cpus').inputValue(), memoryMiB: await page.locator('#memory').inputValue(), outlines: process.env.INTERACTION_OUTLINES === '1', compositor: initial.compositor, frame: initial.frame, client: initial.client}));
+        const canvas = page.locator('#desktop canvas');
+        async function focusEntry() {
+            const current = await state(); const bounds = await canvas.boundingBox();
+            await page.mouse.click(bounds.x + current.client.x + current.entry.x + 30, bounds.y + current.client.y + current.entry.y + current.entry.height / 2);
+            await new Promise(r => setTimeout(r, 500));
+        }
+        async function shortcut(key, mac = false) {
+            await app.evaluate(({BrowserWindow}, {key, mac}) => {
+                const wc = BrowserWindow.getAllWindows()[0].webContents;
+                const modifier = mac ? 'meta' : 'control';
+                wc.sendInputEvent({type: 'keyDown', keyCode: mac ? 'Meta' : 'Control', modifiers: [modifier]});
+                wc.sendInputEvent({type: 'keyDown', keyCode: key.toUpperCase(), modifiers: [modifier]});
+                wc.sendInputEvent({type: 'keyUp', keyCode: key.toUpperCase(), modifiers: [modifier]});
+                wc.sendInputEvent({type: 'keyUp', keyCode: mac ? 'Meta' : 'Control'});
+            }, {key, mac});
+        }
+        if (process.env.INTERACTION_CLIPBOARD !== '0') {
+            savedClipboard = await app.evaluate(({clipboard}) => clipboard.readText());
+            const hostText = 'Host → Linux: ação 日本語 😀';
+            await focusEntry(); await shortcut('a'); await state(s => s.selection[1] - s.selection[0] === [...s.text].length);
+            await app.evaluate(async ({clipboard}, text) => {await clipboard.writeText(text);}, hostText);
+            
+            await shortcut('v', process.platform === 'darwin');
+            await state(s => s.text === hostText);
+            console.log('HOST_TO_GUEST_IMMEDIATE_PASTE_PASS');
+            const guestText = 'Linux → Host: café 中文 🚀';
+            await fs.writeFile(path.join(folder, 'command.json'), JSON.stringify({id: 1, text: guestText}));
+            await state(s => s.text === guestText);
+            await focusEntry(); await shortcut('a'); await state(s => s.selection[1] - s.selection[0] === [...s.text].length); await shortcut('c', process.platform === 'darwin');
+            const end = Date.now() + 15000; let observed;
+            do {observed = await app.evaluate(({clipboard}) => clipboard.readText()); if (observed === guestText) break; await new Promise(r => setTimeout(r, 100));} while (Date.now() < end);
+            assert.equal(observed, guestText); console.log('GUEST_TO_HOST_COPY_PASS');
+            await page.locator('#clipboard').uncheck();
+            await app.evaluate(async ({clipboard}) => {await clipboard.writeText('disabled host clipboard');});
+            await fs.writeFile(path.join(folder, 'command.json'), JSON.stringify({id: 2, text: 'disabled guest clipboard'}));
+            await state(s => s.text === 'disabled guest clipboard'); await focusEntry(); await shortcut('a'); await state(s => s.selection[1] - s.selection[0] === [...s.text].length); await shortcut('c');
+            await new Promise(r => setTimeout(r, 750));
+            assert.equal(await app.evaluate(({clipboard}) => clipboard.readText()), 'disabled host clipboard');
+            await page.locator('#clipboard').check(); console.log('CLIPBOARD_DISABLE_PASS');
+        }
+        initial = await state();
+        const bounds = await canvas.boundingBox();
+        const titleX = bounds.x + initial.client.x + initial.client.width / 2;
+        const titleY = bounds.y + (initial.frame.y + initial.client.y) / 2;
+        await page.mouse.move(titleX, titleY); await page.mouse.down();
+        const started = Date.now();
+        for (let step = 1; step <= 30; step++) {await page.mouse.move(titleX + step * 10, titleY + step * 3); await new Promise(r => setTimeout(r, 16));}
+        if (process.env.INTERACTION_OUTLINES === '1') {
+            await new Promise(r => setTimeout(r, 300));
+            const during = await state(); assert.equal(during.frame.x, initial.frame.x, 'Outline mode must defer moving the real window until release');
+        }
+        await page.mouse.up(); const released = Date.now();
+        await page.mouse.move(bounds.x + bounds.width - 5, bounds.y + bounds.height - 5); await page.mouse.move(5, 5);
+        await page.waitForFunction(({x, y}) => {
+            const c = document.querySelector('#desktop canvas'), data = c.getContext('2d').getImageData(x + 25, y + 60, 180, 120).data;
+            const reference=window.interactionReference;
+            for (let yy=0;yy<120;yy++)for(let xx=0;xx<180;xx++){const p=(yy*180+xx)*4, r=((y+60+yy)*reference.width+x+25+xx)*4;for(let channel=0;channel<3;channel++)if(data[p+channel]!==reference.data[r+channel])return false;}
+            return true;
+        }, initial.frame, {timeout: 60000});
+        const cleared = Date.now();
+        const final = await state(s => s.frame.x > initial.frame.x + 200);
+        console.log('XFWM_DRAG', JSON.stringify({inputMs: released - started, repaintAfterReleaseMs: cleared - released, old: initial.frame, final: final.frame}));
+        assert.deepEqual(errors, []);
+        await fs.writeFile(path.join(folder, 'stop'), '');
+        await page.locator('#shutdown').click(); await page.waitForFunction(() => document.querySelector('#status').textContent === 'Shut down · disk flushed', {}, {timeout: 120000});
+        console.log('DESKTOP_INTERACTION_PASS');
+    } catch (error) {
+        if (app) {const page = await app.firstWindow(); await page.screenshot({path: path.join(process.env.NATIVE_SCREENSHOTS ?? os.tmpdir(), 'native-interaction-failure.png')}).catch(() => {}); console.error(JSON.stringify(await page.evaluate(() => ({log:document.querySelector('#log').textContent.slice(-1500),clipboard:window.testClipboard,wire:window.testWire?.filter(x=>x.type!==248).slice(-40)}))));console.error(await app.evaluate(({BrowserWindow})=>({focused:BrowserWindow.getAllWindows()[0].isFocused(),inputs:globalThis.testInputs?.slice(-30)})));}
+        console.error(await fs.readFile(path.join(folder, 'probe.log'), 'utf8').catch(() => ''));
+        throw error;
+    } finally {
+        if (app) {if (savedClipboard !== undefined) await app.evaluate(async ({clipboard}, text) => {await clipboard.writeText(text);}, savedClipboard).catch(() => {}); await app.close();}
+        await fs.rm(folder, {recursive: true, force: true});
+    }
+})().catch(error => {console.error(error); process.exitCode = 1;});

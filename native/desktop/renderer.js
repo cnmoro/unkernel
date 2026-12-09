@@ -10,27 +10,62 @@ const $ = id => document.getElementById(id);
 const terminal = new Terminal({fontSize: 14, theme: {background: '#101318'}, cursorBlink: true});
 const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open($('terminal'));
 let rfb, running = false, guest = 'debian';
+const heldKeys = new Set();
+async function refreshAdapters() {
+    const selected = $('tap').value || localStorage.getItem('tapAdapter');
+    const adapters = await api.tapAdapters();
+    $('tap').replaceChildren(...adapters.map(a => new Option(`${a.name} · ${a.guid}`, a.guid)));
+    if (adapters.some(a => a.guid === selected)) $('tap').value = selected;
+    if (!adapters.length) $('tap').add(new Option('No TAP-Windows6 adapter installed', ''));
+}
+$('network').onchange = () => {$('tap-settings').hidden = $('network').value !== 'tap'; if (!$('tap-settings').hidden) void refreshAdapters().catch(error);};
+$('tap-refresh').onclick = () => refreshAdapters().catch(error);
+$('tap-download').onclick = () => api.networkSetup('download').catch(error);
+$('network-connections').onclick = () => api.networkSetup('connections').catch(error);
+$('tap').onchange = () => localStorage.setItem('tapAdapter', $('tap').value);
+document.addEventListener('keydown', e => heldKeys.add(e.code), true);
+document.addEventListener('keyup', e => heldKeys.delete(e.code), true);
+window.addEventListener('blur', () => heldKeys.clear());
+$('light-drag').checked = localStorage.getItem('lightDrag') !== 'false';
+$('light-drag').onchange = () => localStorage.setItem('lightDrag', String($('light-drag').checked));
+$('clipboard').checked = localStorage.getItem('shareClipboard') !== 'false';
+function clipboardState(active = running && guest === 'debian' && !$('desktop').hidden && !!rfb) {
+    return api.clipboardState(active, $('clipboard').checked).catch(error);
+}
+$('clipboard').onchange = () => {localStorage.setItem('shareClipboard', String($('clipboard').checked)); void clipboardState();};
+api.on('host-clipboard', text => {if (running && !$('desktop').hidden && $('clipboard').checked) rfb?.clipboardPasteFrom(text);});
+api.on('desktop-clipboard-shortcut', ({key, shift, text}) => {
+    if (!rfb || !running || $('desktop').hidden || !$('clipboard').checked) return;
+    if (typeof text === 'string') rfb.clipboardPasteFrom(text);
+    // Preserve physical modifiers, including a Control/Command release that
+    // arrived while the main process forwarded the shortcut.
+    const modifiers = [[0xffe3, 'ControlLeft'], [0xffe1, 'ShiftLeft'], [0xffe2, 'ShiftRight'], [0xffeb, 'MetaLeft'], [0xffec, 'MetaRight']];
+    for (const [sym, code] of modifiers) rfb.sendKey(sym, code, code === 'ControlLeft' || (code === 'ShiftLeft' && shift));
+    rfb.sendKey(key.charCodeAt(0), 'Key' + key.toUpperCase());
+    for (const [sym, code] of modifiers) rfb.sendKey(sym, code, heldKeys.has(code));
+});
 function log(value) { $('log').textContent = ($('log').textContent + value).slice(-200000); $('log').scrollTop = $('log').scrollHeight; }
 function error(e) { $('status').textContent = String(e.message ?? e); log(`${e}\n`); }
 function state(active) { running = active; $('setup').hidden = active; for (const id of ['desktop-tab','mount','shutdown']) $(id).disabled = !active; }
 function size() { if (!$('terminal').hidden) {fit.fit(); api.resize(terminal.cols, terminal.rows);} }
-function showTerminal() { releaseAndroidInput(); $('android').hidden = true; if (rfb) rfb.resizeSession = false; $('desktop').hidden = true; $('terminal').hidden = false; size(); terminal.focus(); }
+function showTerminal() { void clipboardState(false); releaseAndroidInput(); $('android').hidden = true; if (rfb) rfb.resizeSession = false; $('desktop').hidden = true; $('terminal').hidden = false; size(); terminal.focus(); }
 async function showDesktop() {
     if (guest === 'android') {$('terminal').hidden = true; $('desktop').hidden = true; $('android').hidden = false; $('android-canvas').focus(); return;}
     $('status').textContent = 'Starting XFCE…';
     $('terminal').hidden = true; $('desktop').hidden = false;
     if (!rfb) {
-        const url = await api.desktop();
+        const url = await api.desktop($('light-drag').checked);
         rfb = new RFB($('desktop'), url); rfb.resizeSession = true; rfb.scaleViewport = true;
-        rfb.addEventListener('disconnect', () => { rfb = undefined; if (running) $('status').textContent = 'Desktop disconnected'; });
-        rfb.addEventListener('connect', () => {$('status').textContent = 'Running';});
+        rfb.addEventListener('clipboard', e => {if ($('clipboard').checked) void api.clipboardWrite(e.detail.text).catch(error);});
+        rfb.addEventListener('disconnect', () => { void clipboardState(false); rfb = undefined; if (running) $('status').textContent = 'Desktop disconnected'; });
+        rfb.addEventListener('connect', () => {$('status').textContent = 'Running'; void clipboardState();});
     }
-    rfb.resizeSession = true;
+    rfb.resizeSession = true; void clipboardState();
 }
 api.on('terminal', bytes => terminal.write(new Uint8Array(bytes)));
 api.on('log', log);
 api.on('boot-failed-running', () => state(true));
-api.on('exit', code => {releaseAndroidInput(); stopAudio(); state(false); rfb?.disconnect(); rfb = undefined; $('boot').disabled = false; $('status').textContent = code === 0 ? 'Shut down · disk flushed' : `Stopped with code ${code} · inspect log`;});
+api.on('exit', code => {void clipboardState(false);releaseAndroidInput(); stopAudio(); state(false); rfb?.disconnect(); rfb = undefined; $('boot').disabled = false; $('status').textContent = code === 0 ? 'Shut down · disk flushed' : `Stopped with code ${code} · inspect log`;});
 terminal.onData(data => api.write(data));
 new ResizeObserver(size).observe($('terminal'));
 $('storage').onclick = async () => {try {const folder = await api.chooseStorage(); if (folder) $('storage-name').textContent = folder;} catch(e) {error(e);}};
@@ -44,7 +79,7 @@ $('boot').onclick = async () => {
     $('boot').disabled = true; $('status').textContent = `Booting ${guest === 'android' ? 'Android' : 'Debian'}…`; terminal.clear();
     if (guest === 'android') {openAudio(); $('android-canvas').getContext('2d').clearRect(0, 0, 1280, 1280);}
     try {
-        const result = await api.boot({guest, memory: Number($('memory').value), diskGiB: Number($('disk').value), zramMiB: Number($('zram').value), cpus: Number($('cpus').value), jit: $('jit').checked});
+        const result = await api.boot({guest, network: $('network').value, tap: $('tap').value, memory: Number($('memory').value), diskGiB: Number($('disk').value), zramMiB: Number($('zram').value), cpus: Number($('cpus').value), jit: $('jit').checked});
         state(true); $('status').textContent = result.persistent ? 'Running · persistent disk' : 'Running · temporary'; showTerminal();
         if (guest === 'android' || $('auto-desktop').checked) await showDesktop();
         if (guest === 'android') $('status').textContent = 'Android is starting…';
@@ -61,6 +96,8 @@ api.info().then(info => {
     $('memory').onchange = () => {$('zram').max = $('memory').value; if (Number($('zram').value) > Number($('memory').value)) $('zram').value = $('memory').value;};
     const chooseGuest = () => {
         guest = $('guest').value;
+        $('network').querySelector('[value=tap]').disabled = !info.hasTap || guest !== 'debian';
+        if (!info.hasTap || guest !== 'debian') {$('network').value = 'nat'; $('tap-settings').hidden = true;}
         const caps = guest === 'android' ? info.android : info;
         $('memory').min = guest === 'android' ? 2048 : 512; $('memory').max = caps.maxMemory;
         $('memory').value = Math.min(caps.maxMemory, Math.max(Number($('memory').min), Number($('memory').value))); $('memory').onchange();

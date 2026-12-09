@@ -5,6 +5,60 @@ separate. The native backend runs the Unkernel Linux kernel and ARM64 Debian
 userland in a 64-bit process. The kernel and guest CPU do not run inside Chromium.
 Electron provides the window, terminal, noVNC display and folder picker.
 
+The Debian desktop shares text clipboard contents with the host through the
+**Share text clipboard** switch. Ctrl+C/Ctrl+V work in desktop applications;
+macOS Command+C/Command+V are translated to guest Control shortcuts. Terminal
+applications inside XFCE normally use Ctrl+Shift+C/Ctrl+Shift+V. Images and files
+are not clipboard transfers; use **Share a folder** for files. Clipboard text is
+limited to 1 MiB, host reads occur while the desktop window is focused, and X11
+PRIMARY selection remains separate from the clipboard.
+
+**Lightweight window dragging**, enabled by default, moves/resizes an outline and
+redraws the window contents on release. Clear it before starting the desktop to
+move live contents instead. Native sessions also disable XFCE compositing, even
+when an existing persistent home overrides the image defaults. Windows requests
+1 ms timer resolution while the VM runs and releases it at shutdown. This reduces
+coarse scheduling waits; it does not provide GPU acceleration. See
+[display measurements and their limits](PERFORMANCE.md).
+
+## Own router IP on Windows Ethernet
+
+Networking defaults to libslirp NAT (`10.0.2.15`), using the host connection
+without Wisp. The Windows Debian build also supports **Own LAN IP (Ethernet
+bridge)**. This requires a dedicated TAP-Windows6 adapter connected to a Windows
+bridge with your physical **wired Ethernet** adapter:
+
+1. Get the signed [OpenVPN Community installer](https://openvpn.net/community-downloads/).
+   In Customize, enable the **TAP-Windows6** adapter component. Driver installation
+   requires administrator rights; no VPN account, tunnel or subscription is needed.
+   Wintun and DCO adapters are different devices and cannot be selected here.
+2. Open Windows Network Connections (`Win+R`, `ncpa.cpl`). Select the dedicated
+   TAP adapter and your wired Ethernet adapter; right-click **Bridge Connections**.
+   This administrator operation can briefly reconnect Windows. Do not bridge an
+   adapter already used by a VPN. The app has buttons for the download page and
+   Network Connections but never changes the physical NIC automatically.
+3. In Unkernel select **Own LAN IP (Ethernet bridge)**, refresh the adapter list,
+   and select the TAP adapter. Start Debian. The router supplies DHCP; inspect the
+   result with `ip -4 addr show eth0` and `ip route`. A transient guest service,
+   `unkernel-lan-dhcp`, retries and renews the lease while this session runs.
+
+The guest MAC is stable for a particular TAP adapter and distinct from the host
+adapter MAC. A DHCP reservation can therefore give Debian a stable router IP.
+The router must permit another MAC/lease. Other LAN devices can reach listening
+guest services directly; apply guest firewall rules as you would for a physical
+Linux PC. Windows bridge behavior depends on the Ethernet driver and network.
+This backend is not offered for macOS or Wi-Fi. NAT remains available everywhere.
+
+To undo: shut down Debian, remove the adapters from the Windows Network Bridge,
+and select NAT in Unkernel. Removing a bridge or TAP adapter does not change the
+persistent guest disk. An unavailable/busy TAP adapter produces a boot error;
+the app does not silently fall back to NAT. The native CLI accepts `--tap {GUID}`;
+this option cannot be combined with NAT `--forward` rules.
+
+The TAP integration check uses a real Windows driver and a dedicated isolated
+adapter, including ARP and a 1 MiB TCP upload/download. It does not bridge the CI
+machine's physical NIC or prove DHCP interoperability with every consumer router.
+
 The Memory64 kernel is converted ahead of time to C with pinned WABT 1.0.39 and
 compiled to a native executable. WebAssembly is a build intermediate. ARM64 user
 instructions use an AOT interpreter and an optional native Cranelift JIT. This is

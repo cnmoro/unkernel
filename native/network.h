@@ -4,7 +4,8 @@
 #define KW_NATIVE_NETWORK_H
 #include <stddef.h>
 #include <stdint.h>
-int net_open(void);
+int net_open(const char *tap);
+const uint8_t *net_mac(void);
 void net_close(void);
 void net_poll(void);
 int net_send(const uint8_t *data, size_t len);

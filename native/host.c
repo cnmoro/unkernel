@@ -428,7 +428,7 @@ u32 w2c_unkernel_wasm_driver_block_submit(struct w2c_unkernel *h, u64 req) {
 }
 #ifdef KW_NATIVE_NETWORK
 u64 w2c_unkernel_wasm_driver_net_init(struct w2c_unkernel *h, u64 p) {
-    const uint8_t mac[6] = {2, 0, 0, 0, 0, 15}; memcpy(mem(p, 6), mac, 6); return 0;
+    memcpy(mem(p, 6), net_mac(), 6); return 0;
 }
 u64 w2c_unkernel_wasm_driver_net_recv(struct w2c_unkernel *h, u64 p, u64 n) { device_lock(); u64 result = net_receive(mem(p, n), n); device_unlock(); return result; }
 u64 w2c_unkernel_wasm_driver_net_rx_len(struct w2c_unkernel *h) { device_lock(); u64 result = net_rx_size(); device_unlock(); return result; }
@@ -489,7 +489,7 @@ static int native_main(int argc, char **argv) {
     uint64_t max_mib = wasm2c_kernel_max_env_memory / 16;
     if (max_mib > 262144) max_mib = 262144;
     if (argc == 2 && !strcmp(argv[1], "--features")) {
-        printf("{\"guest\":\"%s\",\"jit\":%s,\"maxCpus\":%u,\"maxMemoryMiB\":%" PRIu64 "}\n",
+        printf("{\"guest\":\"%s\",\"jit\":%s,\"maxCpus\":%u,\"maxMemoryMiB\":%" PRIu64 ",\"tap\":%s}\n",
 #ifdef KW_NATIVE_ANDROID
             "android",
 #else
@@ -505,24 +505,31 @@ static int native_main(int argc, char **argv) {
 #else
             1u,
 #endif
-            max_mib);
+            max_mib,
+#if defined(_WIN32) && defined(KW_NATIVE_NETWORK)
+            "true"
+#else
+            "false"
+#endif
+            );
         return 0;
     }
 #ifdef KW_NATIVE_ANDROID
     fprintf(stderr, "native: Android experimental software graphics and PCM playback\n");
 #endif
     uint64_t mib = 512, seconds = 0, grow_gib = 0; const char *initrd_path = NULL, *grow_path = NULL, *sparse_path = NULL;
+    const char *tap = NULL;
+    const char **forwards = calloc((size_t)argc, sizeof(*forwards));
+    int forward_count = 0;
+    if (!forwards) fatal("cannot allocate arguments");
     atexit(cleanup);
-#ifdef KW_NATIVE_NETWORK
-    if (net_open()) fatal("cannot initialize local network");
-#endif
     for (int i = 1; i < argc; i++) {
 #ifdef KW_NATIVE_JIT
         if (!strcmp(argv[i], "--jit")) {use_jit = 1; continue;}
         if (!strcmp(argv[i], "--no-jit")) {use_jit = 0; continue;}
 #endif
         if (!strcmp(argv[i], "--help")) {
-            puts("unkernel-native --initrd FILE [--memory MiB] [--cpus N] [--append CMDLINE] [--disk-ro FILE] [--disk FILE] [--timeout SECONDS] [--forward HOST:GUEST] [--bridge PORT]\nunkernel-native --grow-disk FILE --size-gib N\nDisks are attached in argument order. Forward syntax has no spaces and binds only loopback. Multiple CPUs require an SMP build. Interpreter is the default. JIT-enabled builds accept --jit and --no-jit."); return 0;
+            puts("unkernel-native --initrd FILE [--memory MiB] [--cpus N] [--append CMDLINE] [--disk-ro FILE] [--disk FILE] [--timeout SECONDS] [--forward HOST:GUEST] [--tap {GUID} (Windows)] [--bridge PORT]\nunkernel-native --grow-disk FILE --size-gib N\nDisks are attached in argument order. Forward syntax has no spaces and binds only loopback. Multiple CPUs require an SMP build. Interpreter is the default. JIT-enabled builds accept --jit and --no-jit."); return 0;
         }
         if (i + 1 >= argc) fatal("missing option value");
         const char *key = argv[i++], *value = argv[i];
@@ -538,9 +545,13 @@ static int native_main(int argc, char **argv) {
         else if (!strcmp(key, "--disk")) open_disk(value, 0);
         else if (!strcmp(key, "--disk-ro")) open_disk(value, 1);
 #ifdef KW_NATIVE_NETWORK
+#ifdef _WIN32
+        else if (!strcmp(key, "--tap")) {if (tap) fatal("specify only one TAP adapter"); tap = value;}
+#endif
         else if (!strcmp(key, "--forward")) {
             unsigned hp, gp; char extra;
-            if (sscanf(value, "%u:%u%c", &hp, &gp, &extra) != 2 || !hp || hp > 65535 || !gp || gp > 65535 || net_forward(hp, gp)) fatal("invalid or unavailable loopback port forward");
+            if (sscanf(value, "%u:%u%c", &hp, &gp, &extra) != 2 || !hp || hp > 65535 || !gp || gp > 65535) fatal("invalid loopback port forward");
+            forwards[forward_count++] = value;
         }
 #endif
         else fatal("unknown option; use --help");
@@ -561,6 +572,15 @@ static int native_main(int argc, char **argv) {
         if (failed) { perror("grow disk"); return 1; }
         printf("Disk capacity: %" PRIu64 " bytes; boot with kw.growdata=1 to grow ext4\n", target); return 0;
     }
+#ifdef KW_NATIVE_NETWORK
+    if (tap && forward_count) fatal("TAP uses the LAN directly; --forward requires NAT");
+    if (net_open(tap)) fatal("cannot initialize network; check TAP installation, adapter selection and permissions");
+    for (int i = 0; i < forward_count; i++) {
+        unsigned hp, gp; sscanf(forwards[i], "%u:%u", &hp, &gp);
+        if (net_forward(hp, gp)) fatal("unavailable loopback port forward");
+    }
+#endif
+    free(forwards);
     if (sizeof(void *) != 8 || !wasm2c_kernel_is64_env_memory) fatal("64-bit host and Memory64 kernel required");
     char *native_cmdline = malloc(strlen(cmdline) + 13);
     if (!native_cmdline) fatal("cannot allocate command line");

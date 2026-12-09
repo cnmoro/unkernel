@@ -1,5 +1,46 @@
 # Native desktop display performance
 
+## Real XFCE interaction and remaining Windows report
+
+The synthetic results below do not reproduce every Windows desktop. A report on
+a Ryzen 9950X3D with four guest CPUs and 8 GiB RAM describes trails lasting seconds
+at every resolution. Do not treat the older synthetic check as proof that this
+report is fixed.
+
+`native/desktop/interaction.cjs` drags a real GTK window managed by xfwm4 and
+checks the exposed pixels against the pre-window background. On 2026-12-09,
+four-CPU, 8 GiB runs on the Linux development machine cleared the sampled region
+24 ms after release; the previously delivered Windows runtime under Wine cleared
+it in 36 ms. Wine is not the user's Windows GPU/driver environment. These runs
+did not reproduce the reported multi-second delay.
+
+The app offers outline dragging/resizing to avoid repainting the full window on
+every mouse move. The interaction test checks that outline mode keeps the real
+window in place until release, then verifies its final position and exposed
+pixels. Windows scheduling uses a scoped 1 ms timer request and monotonic
+high-resolution wait deadlines. `native/tests/timer-resolution.c` measures the
+default versus active-VM delay instead of assuming Windows timer behavior.
+Diagnostics exports include Chromium GPU feature status and basic GPU details.
+
+The same interaction test checks immediate host-to-guest Unicode paste,
+guest-to-host copy and clipboard opt-out using real Electron keyboard input and
+a GTK entry. Native setup disables TigerVNC's PRIMARY synchronization so that
+updating the clipboard does not deselect text just before a paste.
+
+```sh
+KW_NATIVE_RESOURCES="$PWD/vendor/build/native/resources" \
+NATIVE_CPUS=4 INTERACTION_SETTLE_MS=30000 \
+  xvfb-run -a node native/desktop/interaction.cjs
+KW_NATIVE_RESOURCES="$PWD/vendor/build/native/resources" \
+NATIVE_CPUS=4 INTERACTION_SETTLE_MS=30000 INTERACTION_OUTLINES=1 \
+  xvfb-run -a node native/desktop/interaction.cjs
+```
+
+For a packaged app use `NATIVE_DESKTOP_EXE`; omit `xvfb-run -a` on Windows/macOS.
+Guest CPU counts are capped by the runtime/runner's available CPU count.
+
+## Earlier synthetic measurement
+
 Measured on 2026-12-09 on an AMD Ryzen 7 3700X Linux host, with a 4 GiB
 Debian guest, one virtual CPU and JIT disabled. These numbers describe this
 workload, not general application speed or Windows gaming performance.

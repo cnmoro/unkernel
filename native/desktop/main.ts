@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 cnmoro
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { WebSocketServer } from 'ws';
+import {selectedTap, tapAdapters} from './network.ts';
 import { NativeMachine } from '../machine.ts';
 import { importFolder } from '../import-folder.ts';
 import { readKwsparse } from '../../js/core/kwsparse.ts';
@@ -31,6 +32,7 @@ function sendFrame() {
     pendingFrame = true; window.webContents.send('android-frame', lastFrame); lastFrame = undefined;
 }
 const smpExecutable = path.join(resources, process.platform === 'win32' ? 'unkernel-native-smp.exe' : 'unkernel-native-smp');
+let hasTap = false;
 let hasJit = false, hasSmpJit = false, maxCpus = 1;
 let featuresPromise: Promise<void> | undefined;
 const initrd = path.join(resources, 'base.cpio');
@@ -58,12 +60,12 @@ async function loadFeatures() {
             if (typeof info.jit !== 'boolean' || !Number.isInteger(info.maxCpus) || info.maxCpus < 1 || info.maxCpus > 16 || !Number.isInteger(info.maxMemoryMiB) || info.maxMemoryMiB < 128 || info.maxMemoryMiB > 262144) throw new Error('Invalid native runtime capabilities');
             return info;
         };
-        const up = await read(executable); hasJit = up.jit;
+        const up = await read(executable); hasJit = up.jit; hasTap = process.platform === 'win32' && up.tap === true;
         maxMemory = Math.min(maxMemory, up.maxMemoryMiB);
         if (existsSync(smpExecutable)) {
             try {
                 const smp = await read(smpExecutable);
-                maxCpus = Math.min(smp.maxCpus, os.availableParallelism()); hasSmpJit = smp.jit;
+                maxCpus = Math.min(smp.maxCpus, os.availableParallelism()); hasSmpJit = smp.jit; hasTap &&= smp.tap === true;
                 maxMemory = Math.min(maxMemory, smp.maxMemoryMiB);
             } catch (error) {report(`Multicore runtime unavailable: ${error}\n`);}
         }
@@ -128,11 +130,12 @@ function report(text: string) {
     bootLog = (bootLog + text).slice(-2 * 1024 * 1024);
     if (!window.isDestroyed()) window.webContents.send('log', text);
 }
-async function startVnc() {
+async function startVnc(outlines: boolean) {
     if (!vm) throw new Error('Start a guest first');
     if (currentGuest !== 'debian') throw new Error('Android uses its own display');
     vnc?.clients.forEach(client => client.close()); vnc?.close();
     const socket = await vm.desktop();
+    void vm.desktopSettings(outlines).then(value => report(`XFCE display: ${value}`)).catch(error => report(`XFCE display settings: ${error}\n`));
     const token = randomBytes(32).toString('hex');
     const server = new WebSocketServer({host: '127.0.0.1', port: 0, maxPayload: 1024 * 1024,
         verifyClient: (info: {req: import('node:http').IncomingMessage}) => info.req.url === `/${token}`});
@@ -176,6 +179,68 @@ async function main() {
         webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false}});
     window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
     window.webContents.on('will-navigate', event => event.preventDefault());
+    let desktopActive = false, clipboardEnabled = true, lastClipboard: string | undefined;
+    const clipboardAllowed = () => desktopActive && clipboardEnabled && !!vm && currentGuest === 'debian';
+    let clipboardQueue = Promise.resolve(), clipboardPending = 0;
+    const enqueueClipboard = (work: () => Promise<void>) => {
+        clipboardPending++;
+        const next = clipboardQueue.then(work);
+        clipboardQueue = next.catch(error => report(`Clipboard: ${error.message}\n`)).finally(() => {clipboardPending--;});
+        return next;
+    };
+    const clipboardText = async () => {
+        const text = await clipboard.readText();
+        if (text.length > 1048576 || Buffer.byteLength(text, 'utf8') > 1048576) return null;
+        return text;
+    };
+    const sendClipboard = () => {
+        if (clipboardPending || !clipboardAllowed() || !window.isFocused()) return;
+        void enqueueClipboard(async () => {
+            const text = await clipboardText();
+            if (!clipboardAllowed() || window.isDestroyed() || !window.isFocused()) return;
+            if (text !== null && text !== lastClipboard) {
+                lastClipboard = text; window.webContents.send('host-clipboard', text);
+            }
+        });
+    };
+    const clipboardTimer = setInterval(sendClipboard, 250);
+    window.on('closed', () => clearInterval(clipboardTimer));
+    window.on('focus', sendClipboard);
+    ipcMain.handle('clipboard-state', (event, active, enabled) => {
+        trusted(event);
+        if (typeof active !== 'boolean' || typeof enabled !== 'boolean') throw new Error('Invalid clipboard settings');
+        desktopActive = active; clipboardEnabled = enabled; lastClipboard = undefined;
+        // Electron's Edit menu must not consume the guest's Ctrl+C/Ctrl+V.
+        window.webContents.setIgnoreMenuShortcuts(active);
+        sendClipboard();
+    });
+    ipcMain.handle('clipboard-write', async (event, text) => {
+        trusted(event);
+        if (!clipboardAllowed()) return false;
+        if (typeof text !== 'string' || text.length > 1048576 || Buffer.byteLength(text, 'utf8') > 1048576) throw new Error('Clipboard text exceeds 1 MiB');
+        await enqueueClipboard(async () => {
+            if (!clipboardAllowed()) return;
+            await clipboard.writeText(text); lastClipboard = text;
+        });
+        return true;
+    });
+    const shortcutKeys = new Set<string>();
+    window.webContents.on('before-input-event', (event, input) => {
+        const key = input.key.toLowerCase();
+        if (input.type === 'keyUp' && shortcutKeys.delete(key)) {event.preventDefault(); return;}
+        if (!clipboardAllowed() || input.type !== 'keyDown' || input.alt) return;
+        const command = process.platform === 'darwin' ? input.meta : input.control;
+        if (!command || !['v', ...(process.platform === 'darwin' ? ['c', 'x'] : [])].includes(key)) return;
+        event.preventDefault(); shortcutKeys.add(key);
+        // Read before forwarding the paste key, so an immediate Alt+Tab/paste
+        // cannot consume an older guest clipboard value.
+        void enqueueClipboard(async () => {
+            const text = key === 'v' ? await clipboardText() : null;
+            if (!clipboardAllowed() || window.isDestroyed() || !window.isFocused()) return;
+            if (key === 'v' && text === null) {report('Clipboard text exceeds 1 MiB\n'); return;}
+            window.webContents.send('desktop-clipboard-shortcut', {key, shift: input.shift, text});
+        });
+    });
     window.on('close', event => {
         if (!vm || closing) return;
         event.preventDefault(); closing = true;
@@ -192,7 +257,17 @@ async function main() {
         trusted(event);
         const ready = [executable, initrd, distro, template].every(existsSync);
         if (ready) await loadFeatures();
-        return {maxMemory, hasJit, hasSmpJit, maxCpus, memory: Math.max(512, Math.min(4096, Math.floor(maxMemory / 2))), ready, resources, root, android: androidCaps};
+        return {hasTap, maxMemory, hasJit, hasSmpJit, maxCpus, memory: Math.max(512, Math.min(4096, Math.floor(maxMemory / 2))), ready, resources, root, android: androidCaps};
+    });
+    ipcMain.handle('tap-adapters', async event => {trusted(event); return tapAdapters();});
+    ipcMain.handle('network-setup', async (event, action) => {
+        trusted(event);
+        if (action === 'download') return shell.openExternal('https://openvpn.net/community-downloads/');
+        if (action === 'connections' && process.platform === 'win32') {
+            await run(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'control.exe'), ['ncpa.cpl'], {windowsHide: true});
+            return;
+        }
+        throw new Error('Unknown network setup action');
     });
     ipcMain.handle('diagnostics', async event => {
         trusted(event);
@@ -209,7 +284,7 @@ async function main() {
             date: new Date().toISOString(), version: app.getVersion(), platform: process.platform,
             arch: process.arch, osRelease: os.release(), totalMemory: os.totalmem(), freeMemory: os.freemem(),
             availableCpus: os.availableParallelism(), guest: currentGuest, running: !!vm, resources, storage, disk,
-            versions: process.versions, bootLog,
+            versions: process.versions, graphics: app.getGPUFeatureStatus(), gpu: await app.getGPUInfo('basic'), bootLog,
         }, null, 2), {mode: 0o600});
         return true;
     });
@@ -235,11 +310,13 @@ async function main() {
         if (typeof jit !== 'boolean' || (jit && !(cpus === 1 ? caps.hasJit : caps.hasSmpJit))) throw new Error('This runtime was built without JIT support');
         if (!Number.isInteger(memory) || memory < 512 || memory > caps.maxMemory || (guest === 'android' && memory < 2048) || !Number.isInteger(gib) || gib < 4 || gib > 1024) throw new Error('Invalid memory or disk size');
         if (!Number.isInteger(cpus) || cpus < 1 || cpus > caps.maxCpus || (cpus > 1 && !existsSync(smpExe))) throw new Error('Requested CPU configuration is unavailable');
+        const tap = selectedTap(options?.network, options?.tap, hasTap && guest === 'debian');
+        if (tap && !(await tapAdapters()).some(a => a.guid.toLowerCase() === tap.toLowerCase())) throw new Error('The selected TAP adapter is no longer installed. Refresh the adapter list.');
         booting = true;
         try {
             const data = await dataDisk(gib, guest);
             currentGuest = guest; pendingFrame = false; pendingAudio = 0; lastFrame = undefined;
-            const current = await NativeMachine.start({guest, executable: cpus > 1 ? smpExe : upExe, initrd: guest === 'android' ? androidInitrd : initrd, distro: guest === 'android' ? androidDistro : distro, data, memoryMiB: memory, cpus, zramMiB, jit: jit ? true : undefined,
+            const current = await NativeMachine.start({guest, executable: cpus > 1 ? smpExe : upExe, initrd: guest === 'android' ? androidInitrd : initrd, distro: guest === 'android' ? androidDistro : distro, data, memoryMiB: memory, cpus, zramMiB, tap, jit: jit ? true : undefined,
                 onFrame: guest === 'android' ? frame => {lastFrame = frame; sendFrame();} : undefined,
                 onAudio: guest === 'android' ? chunk => {
                     if (window.isDestroyed() || (chunk.event === 5 && pendingAudio >= 32)) return;
@@ -248,7 +325,9 @@ async function main() {
                 } : undefined,
                 onConsole: report, onLog: report}); vm = current;
             void current.exited.then(code => { void removeTemporaryDisk().catch(error => report(String(error))); if (vm === current) vm = undefined; terminal = undefined; vnc?.close(); if (!window.isDestroyed()) window.webContents.send('exit', code); });
-            await current.ready(guest === 'android' ? 240000 : 120000); terminal = await current.terminal();
+            await current.ready(guest === 'android' ? 240000 : 120000);
+            if (tap) {await current.lanDhcp(); report('LAN bridge: requesting and renewing an address from your router. Use ip -4 addr show eth0 to inspect the lease.\n');}
+            terminal = await current.terminal();
             void (async () => { const reader = terminal!.output.getReader(); try {for (;;) {const r = await reader.read(); if (r.done) break; if (!window.isDestroyed()) window.webContents.send('terminal', r.value);}} catch (error) {report(String(error));} finally {reader.releaseLock();} })();
             return {persistent: !!storage};
         } catch (error) {
@@ -271,7 +350,7 @@ async function main() {
         try { return await importFolder(selected.filePaths[0]!, destination, prepareFile); }
         finally { booting = false; }
     });
-    ipcMain.handle('desktop', async event => {trusted(event); return startVnc();});
+    ipcMain.handle('desktop', async (event, outlines = true) => {trusted(event); if (typeof outlines !== 'boolean') throw new Error('Invalid display settings'); return startVnc(outlines);});
     ipcMain.handle('shutdown', async event => {trusted(event); if (vm) return vm.shutdown();});
     ipcMain.handle('mount', async (event, readOnly) => {
         trusted(event); if (!vm) throw new Error('Start a guest first');

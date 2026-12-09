@@ -6,6 +6,7 @@
 #include <stdatomic.h>
 #ifdef _WIN32
 #include <windows.h>
+#include "platform.h"
 static SRWLOCK lock = SRWLOCK_INIT;
 #define LOCK() AcquireSRWLockExclusive(&lock)
 #define UNLOCK() ReleaseSRWLockExclusive(&lock)
@@ -40,10 +41,14 @@ uint32_t kw_native_atomic_wait(wasm_rt_shared_memory_t *memory, uint64_t address
     if (!ns) {UNLOCK(); return 2;}
     INIT(&w.wake); w.next = first; first = &w;
 #ifdef _WIN32
-    uint64_t end = GetTickCount64() + (ns / 1000000) + !!(ns % 1000000);
+    uint64_t end = native_clock(0) + ns;
     while (!w.notified) {
         DWORD ms = INFINITE;
-        if ((int64_t)ns >= 0) {uint64_t now = GetTickCount64(); if (now >= end) break; ms = end - now > INFINITE - 1 ? INFINITE - 1 : (DWORD)(end - now);}
+        if ((int64_t)ns >= 0) {
+            uint64_t now = native_clock(0); if (now >= end) break;
+            uint64_t remaining = (end - now + 999999) / 1000000;
+            ms = remaining > INFINITE - 1 ? INFINITE - 1 : (DWORD)remaining;
+        }
         SleepConditionVariableSRW(&w.wake, &lock, ms, 0);
     }
 #else

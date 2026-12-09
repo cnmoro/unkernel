@@ -109,6 +109,7 @@ jobs:
           /usr/bin/clang -g -O1 -fsanitize=address,undefined -I native native/tests/virtio-gpu.c native/virtio-gpu.c -o /tmp/native-gpu-test
           /tmp/native-gpu-test
           python3 native/tests/test_bridge.py
+          python3 native/tests/test_ethernet.py
       - name: Test native memory import conversion
         run: python3 native/tests/test-memory-limit.py
       - name: Build matching kernel and Debian assets
@@ -167,7 +168,7 @@ jobs:
             arch: arm64
             jit: aarch64-macos
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -228,6 +229,7 @@ jobs:
           node --test native/tests/import-folder.ts
           node --test native/tests/nodefs.ts
           node --test native/tests/vnc-encodings.ts
+          node --test native/tests/network-settings.ts
           node --test native/tests/package-config.ts
           python -m unittest discover -s native/tests -p test_disk.py
           export NATIVE_EXE="$exe" NATIVE_INITRD="$PWD/native-input/assets/base.cpio" NATIVE_DISTRO="$PWD/native-input/assets/debian.erofs"
@@ -250,6 +252,15 @@ jobs:
           node native/tests/resume.ts > resume.log 2>&1
           node native/tests/discard.ts > discard.log 2>&1
           NATIVE_TEST_MEMORY=2048 node native/tests/zram.ts > zram.log 2>&1
+      - name: Windows timer resolution and isolated TAP driver
+        if: matrix.platform == 'win32'
+        run: |
+          zig cc -target x86_64-windows-gnu -O2 -I native native/tests/timer-resolution.c native/platform.c -lbcrypt -lwinmm -o timer-resolution.exe
+          ./timer-resolution.exe > timer-resolution.log
+          export NATIVE_EXE="$(cygpath -m "$PWD/native-build/unkernel-native.exe")"
+          export NATIVE_INITRD="$(cygpath -m "$PWD/native-input/assets/base.cpio")"
+          export NATIVE_DISTRO="$(cygpath -m "$PWD/native-input/assets/debian.erofs")"
+          pwsh -NoProfile -File native/tests/tap-windows.ps1 > tap.log 2>&1
       - name: Windows installer ownership test
         if: matrix.platform == 'win32'
         run: |
@@ -280,9 +291,13 @@ jobs:
           if [ '${{ matrix.platform }}' = linux ]; then
             xvfb-run -a node native/desktop/test.cjs > desktop.log 2>&1
             PAINT_TEXTURE=1 PAINT_MODES=default,default xvfb-run -a node native/desktop/performance.cjs > desktop-performance.log 2>&1
+            NATIVE_CPUS=4 INTERACTION_SETTLE_MS=30000 xvfb-run -a node native/desktop/interaction.cjs > desktop-interaction.log 2>&1
+            NATIVE_CPUS=4 INTERACTION_SETTLE_MS=30000 INTERACTION_OUTLINES=1 xvfb-run -a node native/desktop/interaction.cjs > desktop-outlines.log 2>&1
           else
             node native/desktop/test.cjs > desktop.log 2>&1
             PAINT_TEXTURE=1 PAINT_MODES=default,default node native/desktop/performance.cjs > desktop-performance.log 2>&1
+            NATIVE_CPUS=4 INTERACTION_SETTLE_MS=30000 node native/desktop/interaction.cjs > desktop-interaction.log 2>&1
+            NATIVE_CPUS=4 INTERACTION_SETTLE_MS=30000 INTERACTION_OUTLINES=1 node native/desktop/interaction.cjs > desktop-outlines.log 2>&1
           fi
       - name: Archive tested desktop application
         run: |
@@ -308,6 +323,10 @@ jobs:
             zram.log
             desktop.log
             desktop-performance.log
+            desktop-interaction.log
+            desktop-outlines.log
+            timer-resolution.log
+            tap.log
             package.log
             disk-runtime.log
             resource-limits.log
