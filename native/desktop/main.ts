@@ -37,6 +37,7 @@ async function loadFeatures() {
         const read = async (file: string) => {
             const output = await run(file, ['--features'], {windowsHide: true, timeout: 10000, maxBuffer: 65536});
             const info = JSON.parse(output.stdout);
+            if (info.guest !== 'debian') throw new Error('The Debian window requires the Debian native runtime');
             if (typeof info.jit !== 'boolean' || !Number.isInteger(info.maxCpus) || info.maxCpus < 1 || info.maxCpus > 16 || !Number.isInteger(info.maxMemoryMiB) || info.maxMemoryMiB < 128 || info.maxMemoryMiB > 262144) throw new Error('Invalid native runtime capabilities');
             return info;
         };

@@ -16,7 +16,8 @@ the machine's physical RAM minus 2 GiB. A 32 GiB guest has been tested with a
 17 GiB allocation, including physical pages above 16 GiB, in the UP interpreter
 and two-CPU JIT. The Windows UP JIT also passed this allocation test under
 Wine. Larger configurations are not yet validated.
- The separate native Android ABI is not yet implemented.
+ The separate Android kernel ABI has a headless validation build; Android
+graphics, input and audio are not yet available in the native window.
 
 ## Build the runtime
 
@@ -80,6 +81,27 @@ it. This is logical swap capacity, not extra physical memory: compressed pages
 consume guest RAM on demand. The matching base initramfs supplies the native
 service override even when the Debian image predates this support. Browser
 boots retain their existing zram setup.
+
+## Android kernel validation
+
+`KW_NATIVE_GUEST=android` selects separate generated sources and an executable
+named `unkernel-native-android`. Build the pinned Android kernel and base
+initramfs with `android/build.sh` first, then:
+
+```sh
+KW_NATIVE_GUEST=android KW_ANDROID_BUILD="$PWD/vendor/android-build" native/build.sh
+vendor/build/native/host-android/unkernel-native-android \
+  --initrd vendor/android-build/initramfs/base-test.cpio --memory 1024 \
+  --append 'console=hvc0 rdinit=/usr/bin/kwtest' --timeout 180
+```
+
+This currently validates the kernel and ARM64 CPU only. Its unavailable devices
+are explicitly reported as absent, including virtio graphics, camera and audio.
+The Linux UP interpreter and JIT passed Android's kernel suite; the JIT also
+wrote and verified 5 GiB in an 8 GiB guest, including pages above 4 GiB. This is
+not an Android launcher/GUI boot and must not be described as a completed native
+Android port. The Debian window checks the runtime's reported guest ABI and
+refuses an Android executable. Keep all images and saved disks separate.
 
 ## Optional native CPU JIT
 
@@ -313,7 +335,7 @@ configured size in `free` is not considered sufficient validation.
 | 7. Native JIT | UP and SMP implemented; Linux 2/4-CPU and Windows/Wine 2-CPU kernel tests pass; 5 GiB allocation verified with shared JIT memory; tuning in progress |
 | 8. Desktop window | Terminal/graphical session, resize, sharing, reboot and 8→12 GiB growth pass on Linux |
 | 9. Windows/macOS delivery | Windows cross-build/Wine tested; real Windows/Mac validation pending |
-| 10. Native Android | Pending; separate ABI and graphics host required |
+| 10. Native Android | Separate kernel ABI and UP CPU/JIT tests pass, including 5 GiB allocation; graphics/input/audio and Android user-session integration pending |
 
 Measurements above are development checks from December 2026. Wine tests cover
 the Windows native executable; they do not establish that the Windows Electron

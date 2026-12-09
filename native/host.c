@@ -427,7 +427,12 @@ static int native_main(int argc, char **argv) {
     uint64_t max_mib = wasm2c_kernel_max_env_memory / 16;
     if (max_mib > 262144) max_mib = 262144;
     if (argc == 2 && !strcmp(argv[1], "--features")) {
-        printf("{\"jit\":%s,\"maxCpus\":%u,\"maxMemoryMiB\":%" PRIu64 "}\n",
+        printf("{\"guest\":\"%s\",\"jit\":%s,\"maxCpus\":%u,\"maxMemoryMiB\":%" PRIu64 "}\n",
+#ifdef KW_NATIVE_ANDROID
+            "android",
+#else
+            "debian",
+#endif
 #ifdef KW_NATIVE_JIT
             "true",
 #else
@@ -441,6 +446,9 @@ static int native_main(int argc, char **argv) {
             max_mib);
         return 0;
     }
+#ifdef KW_NATIVE_ANDROID
+    fprintf(stderr, "native: Android kernel ABI validation only; graphics/input/audio are unavailable\n");
+#endif
     uint64_t mib = 512, seconds = 0, grow_gib = 0; const char *initrd_path = NULL, *grow_path = NULL, *sparse_path = NULL;
     atexit(cleanup);
 #ifdef KW_NATIVE_NETWORK
