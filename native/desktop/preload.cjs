@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('nativeLinux', {
   info: () => ipcRenderer.invoke('info'),
   diagnostics: () => ipcRenderer.invoke('diagnostics'),
   chooseStorage: () => ipcRenderer.invoke('choose-storage'),
+  temporaryStorage: () => ipcRenderer.invoke('temporary-storage'),
   importFolder: guest => ipcRenderer.invoke('import-folder', guest),
   boot: options => ipcRenderer.invoke('boot', options),
   androidAction: code => ipcRenderer.invoke('android-action', code),

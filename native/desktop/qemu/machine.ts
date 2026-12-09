@@ -194,6 +194,10 @@ export class QemuMachine {
         return {port, closed: new Promise(resolve => stream.once('close', () => resolve('closed'))), [Symbol.asyncDispose]: async () => {stream.close();}, readable: Readable.toWeb(stream) as ReadableStream<Uint8Array>, writable: Writable.toWeb(stream) as WritableStream<Uint8Array>, close: async () => {stream.close();}};
     }
     async desktop(_simpleBackground = false) {
+        // Upgrade existing disks too: system services otherwise start in /
+        // and XFCE launchers pass that directory on to new terminals.
+        const home = await this.exec('/bin/sh', ['-ec', 'mkdir -p /etc/systemd/system/unkernel-desktop.service.d; printf "[Service]\\nWorkingDirectory=/home/user\\n" > /etc/systemd/system/unkernel-desktop.service.d/working-directory.conf; systemctl daemon-reload'], {user: 'root'});
+        if (home.exitCode !== 0) throw new Error('Cannot configure desktop home directory: ' + home.stderr);
         const result = await this.exec('/bin/systemctl', ['start', 'unkernel-desktop.service'], {user: 'root'});
         if (result.exitCode !== 0) throw new Error(result.stderr || 'Could not start the desktop');
         for (let attempt = 0; attempt < 120; attempt++) {

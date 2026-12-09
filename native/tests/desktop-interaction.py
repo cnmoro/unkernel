@@ -42,6 +42,17 @@ select_text = bind(gtk, 'gtk_editable_select_region', None, [ptr, integer, integ
 focus = bind(gtk, 'gtk_widget_grab_focus', None, [ptr])
 present = bind(gtk, 'gtk_window_present', None, [ptr])
 set_text(entry, b'initial guest text')
+key_events = []
+key_callback_type = c.CFUNCTYPE(integer, ptr, ptr, ptr)
+@key_callback_type
+def key_event(widget, event, data):
+    keyval, modifiers = uint(), uint()
+    bind(gdk, 'gdk_event_get_keyval', integer, [ptr, c.POINTER(uint)])(event, c.byref(keyval))
+    bind(gdk, 'gdk_event_get_state', integer, [ptr, c.POINTER(uint)])(event, c.byref(modifiers))
+    key_events.append({'keyval': keyval.value, 'modifiers': modifiers.value})
+    del key_events[:-30]
+    return 0
+bind(gobject, 'g_signal_connect_data', ulong, [ptr, c.c_char_p, key_callback_type, ptr, ptr, integer])(window, b'key-press-event', key_event, None, None, 0)
 
 # Query actual client and xfwm4 frame geometry from X11.
 display = bind(x, 'XOpenDisplay', ptr, [c.c_char_p])(None)
@@ -129,6 +140,8 @@ def tick(_):
             start, end = integer(), integer()
             bind(gtk, 'gtk_editable_get_selection_bounds', integer, [ptr, c.POINTER(integer), c.POINTER(integer)])(entry, c.byref(start), c.byref(end))
             result = {'selection': [start.value, end.value], 'client': rect(xid), 'frame': rect(parent.value), 'entry': {'x': alloc.x, 'y': alloc.y, 'width': alloc.width, 'height': alloc.height}, 'text': get_text(entry).decode(), 'compositor': bool(owner(display, atom(display, b'_NET_WM_CM_S0', 0))), 'desktopManager': bool(owner(display, atom(display, b'_NET_DESKTOP_MANAGER_S0', 0))), 'command': last_command}
+            result['focused'] = bool(bind(gtk, 'gtk_widget_has_focus', integer, [ptr])(entry))
+            result['keys'] = key_events
             temp = folder / 'state.tmp'
             temp.write_text(json.dumps(result))
             os.replace(temp, folder / 'state.json')

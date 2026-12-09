@@ -32,7 +32,8 @@ const os = require('node:os');
                 await page.locator('#tap').selectOption(process.env.KW_MAC_BRIDGE_INTERFACE);
                 assert.equal(await page.locator('#mac-bridge-help').isVisible(), true);
             }
-            await page.locator('#storage').click();
+            if (reboot) assert.equal(await page.locator('#storage-name').textContent(), folder, 'Restore the last storage folder without opening the picker');
+            else await page.locator('#storage').click();
             await page.waitForFunction(() => document.querySelector('#storage-name').textContent !== 'Temporary session');
             await page.locator('#memory').fill(String(Math.min(8192, Number(await page.locator('#memory').getAttribute('max')))));
             await page.locator('#disk').fill(qemu ? (reboot ? '16' : '12') : (reboot ? '12' : '8'));
@@ -89,6 +90,15 @@ const os = require('node:os');
                 if (reboot) assert.equal(lan.address, firstLanMac); else firstLanMac = lan.address;
                 await fs.unlink(path.join(folder, 'lan.json'));
                 console.log('DESKTOP_MAC_LAN_IP_PASS', lan.addr_info.filter(a => a.family === 'inet').map(a => a.local));
+            }
+            if (qemu) {
+                await page.evaluate(() => window.nativeLinux.write('readlink /proc/$(pgrep -u user -x xfce4-panel | head -1)/cwd > /mnt/folder1/desktop-cwd.txt\r'));
+                const deadline = Date.now() + 10000;
+                while ((await fs.readFile(path.join(folder, 'desktop-cwd.txt'), 'utf8').catch(() => '')).trim() !== '/home/user') {
+                    assert.ok(Date.now() < deadline, 'XFCE launchers must inherit the user home directory');
+                    await new Promise(r => setTimeout(r, 100));
+                }
+                console.log('DESKTOP_HOME_DIRECTORY_PASS');
             }
             await page.screenshot({path: path.join(screenshots, `terminal-${reboot ? 'reboot' : 'first'}.png`)});
             await page.getByText('Boot log and diagnostics', {exact: true}).click();

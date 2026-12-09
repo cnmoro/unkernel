@@ -28,6 +28,7 @@ Description=Unkernel Linux desktop
 After=network.target
 [Service]
 User=user
+WorkingDirectory=/home/user
 PAMName=login
 RuntimeDirectory=unkernel-desktop
 RuntimeDirectoryMode=0700

@@ -4,6 +4,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import RFB from './local-rfb.js';
+import {installMacDeadTilde} from './mac-dead-tilde.js';
 import {openAudio, stopAudio, releaseAndroidInput} from './android-display.js';
 const api = window.nativeLinux;
 const $ = id => document.getElementById(id);
@@ -68,8 +69,9 @@ async function showDesktop() {
     if (!rfb) {
         const url = await api.desktop($('light-drag').checked, $('simple-background').checked);
         rfb = new RFB($('desktop'), url); rfb.resizeSession = true; rfb.scaleViewport = true;
+        const removeDeadTilde = macKeyboard ? installMacDeadTilde($('desktop'), (sym, code) => rfb?.sendKey(sym, code)) : () => {};
         rfb.addEventListener('clipboard', e => {if ($('clipboard').checked) void api.clipboardWrite(e.detail.text).catch(error);});
-        rfb.addEventListener('disconnect', () => { void clipboardState(false); rfb = undefined; if (running) $('status').textContent = 'Desktop disconnected'; });
+        rfb.addEventListener('disconnect', () => { removeDeadTilde(); void clipboardState(false); rfb = undefined; if (running) $('status').textContent = 'Desktop disconnected'; });
         rfb.addEventListener('connect', () => {$('status').textContent = 'Running'; void clipboardState(); if ($('start-fullscreen').checked) void api.fullscreen(true);});
     }
     rfb.resizeSession = true; void clipboardState();
@@ -80,7 +82,14 @@ api.on('boot-failed-running', () => state(true));
 api.on('exit', code => {void api.fullscreen(false); void clipboardState(false);releaseAndroidInput(); stopAudio(); state(false); rfb?.disconnect(); rfb = undefined; $('boot').disabled = false; $('status').textContent = code === 0 ? 'Shut down · disk flushed' : `Stopped with code ${code} · inspect log`;});
 terminal.onData(data => api.write(data));
 new ResizeObserver(size).observe($('terminal'));
-$('storage').onclick = async () => {try {const folder = await api.chooseStorage(); if (folder) $('storage-name').textContent = folder;} catch(e) {error(e);}};
+async function refreshStorage() {
+    const info = await api.info();
+    $('storage-name').textContent = info.storage || 'Temporary session';
+    $('boot').disabled = !info.ready || !!info.storageError;
+    $('status').textContent = info.storageError || (info.storage ? 'Storage folder selected' : 'Temporary session');
+}
+$('storage').onclick = async () => {try {await api.chooseStorage(); await refreshStorage();} catch(e) {error(e);}};
+$('temporary-storage').onclick = async () => {try {await api.temporaryStorage(); await refreshStorage();} catch(e) {error(e);}};
 $('import').onclick = async () => {
     $('boot').disabled = true; $('import').disabled = true;
     try {const size = await api.importFolder(guest); if (size) {$('disk').value = Math.ceil(size / 1024 ** 3); $('status').textContent = 'Browser disk imported · source preserved';}}
@@ -130,7 +139,9 @@ api.info().then(info => {
         for (const id of ['jit','light-drag','simple-background']) {$(id).checked = false; $(id).closest('label').hidden = true;}
         $('cpus').value = Math.min(4, info.maxCpus); $('disk').min = 12; $('disk').value = 32; $('auto-desktop').checked = true;
     }
-    $('boot').disabled = !info.ready;
+    $('storage-name').textContent = info.storage || 'Temporary session';
+    $('boot').disabled = !info.ready || !!info.storageError;
+    if (info.storageError) error(info.storageError);
     if (!info.ready) { error(`Runtime assets are missing in ${info.resources}`); }
     size();
 }).catch(e => {$('boot').disabled = true; error(e);});

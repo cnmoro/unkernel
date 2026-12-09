@@ -61,6 +61,10 @@ Other LAN devices can reach services listening on Debian's LAN interface.
 
 Choose a local folder to keep a self-contained `unkernel-qemu-amd64.qcow2` or
 `unkernel-qemu-arm64.qcow2` disk, together with its matching JSON identity file.
+The application remembers the last selected folder across launches. If it is
+missing or inaccessible, startup asks you to select a folder or explicitly use
+a temporary session; it does not silently boot a fresh temporary installation.
+**Use temporary session** forgets the selection without deleting its files.
 Back up or move **both files**, with Linux shut down. The identity contains the
 private control credentials for that installation; it is not a public manifest.
 The disk has no external backing image, so it does not depend on the application
@@ -74,6 +78,11 @@ live disk. A forced process termination has the same unsynced-write risk as a
 power failure.
 Without a selected folder, the app uses a temporary installation and deletes it
 after QEMU exits.
+
+XFCE starts in `/home/user`, so terminals opened from the desktop inherit the
+home directory. Existing disks receive this service setting on desktop startup.
+On macOS with US International input, `Shift+Backquote` is a dead tilde: follow
+it with Space for `~`, or a letter such as `a` for `ã`.
 
 Earlier Unkernel/browser disks have a different kernel, architecture or layout.
 This backend does not overwrite or boot them. It asks before creating a separate

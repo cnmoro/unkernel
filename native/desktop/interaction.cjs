@@ -22,8 +22,8 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
         app = await electron.launch(process.env.NATIVE_DESKTOP_EXE
             ? {executablePath: process.env.NATIVE_DESKTOP_EXE, args: [`--user-data-dir=${folder}/profile`], env: {...process.env}}
             : {args: [__dirname, `--user-data-dir=${folder}/profile`], env: {...process.env}});
-        await app.evaluate(({dialog, BrowserWindow}, folder) => {dialog.showOpenDialog = async () => ({canceled: false, filePaths: [folder]}); const window = BrowserWindow.getAllWindows()[0]; window.setFullScreen(false); window.setTitle('Unkernel — teste automático'); window.focus();}, folder);
         const page = await app.firstWindow(); page.setDefaultTimeout(60000);
+        await app.evaluate(({dialog, BrowserWindow}, folder) => {dialog.showOpenDialog = async () => ({canceled: false, filePaths: [folder]}); const window = BrowserWindow.getAllWindows()[0]; window.setFullScreen(false); window.setTitle('Unkernel — teste automático'); window.focus();}, folder);
         await app.evaluate(({BrowserWindow}) => {globalThis.testInputs=[];BrowserWindow.getAllWindows()[0].webContents.on('before-input-event', (_, input) => {globalThis.testInputs.push({type: input.type, key: input.key, control: input.control});});});
         await page.evaluate(() => {
             window.testClipboard=[]; window.testWire=[];
@@ -121,6 +121,10 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
                 wc.sendInputEvent({type: 'keyUp', keyCode: key.toUpperCase(), modifiers: [modifier]});
                 wc.sendInputEvent({type: 'keyUp', keyCode: mac ? 'Meta' : 'Control'});
             }, {key, mac});
+            // Electron's synthetic Meta keyUp is absent on this Mac even
+            // though a physical release reaches the DOM. Complete the test
+            // shortcut so the guest does not retain noVNC's Command→Alt.
+            if (mac) await canvas.dispatchEvent('keyup', {key: 'Meta', code: 'MetaLeft', bubbles: true, cancelable: true});
         }
         if (process.env.INTERACTION_CLIPBOARD !== '0') {
             savedClipboard = await app.evaluate(({clipboard}) => clipboard.readText());
@@ -157,6 +161,26 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
             await page.locator('#clipboard').check(); console.log('CLIPBOARD_DISABLE_PASS');
         }
         await page.screenshot({path: path.join(process.env.NATIVE_SCREENSHOTS ?? os.tmpdir(), 'interaction-before-drag.png'), scale: 'css'});
+        if (process.platform === 'darwin') {
+            await fs.writeFile(path.join(folder, 'command.json'), JSON.stringify({id: 3, text: ''}));
+            await state(s => s.text === ''); await focusEntry();
+            const key = async (key, code, shiftKey = false) => {
+                for (const type of ['keydown', 'keyup']) await canvas.dispatchEvent(type, {key, code, shiftKey, bubbles: true, cancelable: true});
+            };
+            const deadTilde = async () => {
+                await canvas.dispatchEvent('keydown', {key: 'Shift', code: 'ShiftLeft', shiftKey: true, bubbles: true, cancelable: true});
+                await canvas.dispatchEvent('keydown', {key: 'Dead', code: 'Backquote', shiftKey: true, bubbles: true, cancelable: true});
+                await canvas.dispatchEvent('keyup', {key: 'Dead', code: 'Backquote', shiftKey: true, bubbles: true, cancelable: true});
+                await canvas.dispatchEvent('keyup', {key: 'Shift', code: 'ShiftLeft', bubbles: true, cancelable: true});
+            };
+            await deadTilde(); await key(' ', 'Space');
+            await state(s => s.text === '~', 10000);
+            await deadTilde(); await key('a', 'KeyA');
+            await state(s => s.text === '~ã', 10000);
+            await key('~', 'Backquote', true);
+            await state(s => s.text === '~ã~', 10000);
+            console.log('MAC_DEAD_TILDE_LITERAL_COMPOSITION_PASS');
+        }
         initial = await state();
         const bounds = await canvas.boundingBox();
         const titleX = bounds.x + initial.client.x + initial.client.width / 2;
@@ -201,6 +225,7 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
     } catch (error) {
         if (app) {const page = await app.firstWindow(); await page.screenshot({path: path.join(process.env.NATIVE_SCREENSHOTS ?? os.tmpdir(), 'native-interaction-failure.png')}).catch(() => {}); console.error(JSON.stringify(await page.evaluate(() => ({log:document.querySelector('#log').textContent.slice(-1500),clipboard:window.testClipboard,wire:window.testWire?.filter(x=>x.type!==248).slice(-40)}))));console.error(await app.evaluate(({BrowserWindow})=>({focused:BrowserWindow.getAllWindows()[0].isFocused(),inputs:globalThis.testInputs?.slice(-30)})));}
         console.error(await fs.readFile(path.join(folder, 'probe.log'), 'utf8').catch(() => ''));
+        console.error(await fs.readFile(path.join(folder, 'state.json'), 'utf8').catch(() => ''));
         throw error;
     } finally {
         if (app) {if (savedClipboard !== undefined) await app.evaluate(async ({clipboard}, text) => {await clipboard.writeText(text);}, savedClipboard).catch(() => {}); await app.close();}

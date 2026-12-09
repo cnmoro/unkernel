@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 cnmoro
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
-import { existsSync } from 'node:fs';
+import { existsSync, constants } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -48,6 +48,18 @@ let window: BrowserWindow;
 let vm: NativeMachine | QemuMachine | undefined;
 let terminal: Pty | undefined;
 let storage: string | undefined;
+let storageError: string | undefined;
+async function checkStorage(folder: string) {
+    if (!path.isAbsolute(folder) || !(await fs.stat(folder)).isDirectory()) throw new Error('Storage must be an existing folder');
+    await fs.access(folder, constants.R_OK | constants.W_OK);
+}
+async function saveStorage(folder: string | undefined) {
+    if (folder) await checkStorage(folder);
+    const file = path.join(app.getPath('userData'), 'storage.json');
+    await fs.writeFile(file + '.tmp', JSON.stringify({folder: folder ?? null}), {mode: 0o600});
+    await fs.rename(file + '.tmp', file);
+    storage = folder; storageError = undefined;
+}
 let temporaryDiskDirectory: string | undefined;
 async function removeTemporaryDisk() {
     const directory = temporaryDiskDirectory; temporaryDiskDirectory = undefined;
@@ -182,6 +194,16 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else void main().catch(error => { console.error(error); app.exit(1); });
 async function main() {
     await app.whenReady();
+    try {
+        const saved = JSON.parse(await fs.readFile(path.join(app.getPath('userData'), 'storage.json'), 'utf8'));
+        if (saved.folder !== null) {
+            if (typeof saved.folder !== 'string') throw new Error('Invalid saved storage folder');
+            storage = saved.folder;
+            await checkStorage(saved.folder);
+        }
+    } catch (error) {
+        if (storage || (error as NodeJS.ErrnoException).code !== 'ENOENT') storageError = 'The saved storage folder is unavailable. Choose it again, choose another folder, or explicitly use a temporary session.';
+    }
     window = new BrowserWindow({width: 1200, height: 850, minWidth: 740, minHeight: 520,
         title: 'Unkernel Desktop — cnmoro', fullscreenable: true, autoHideMenuBar: true, backgroundColor: '#15191f',
         webPreferences: {preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false}});
@@ -269,7 +291,7 @@ async function main() {
         trusted(event);
         const ready = hardwareBackend || [executable, initrd, distro, template].every(existsSync);
         if (ready) await loadFeatures();
-        return {backend: hardwareBackend ? 'qemu' : 'native', hasTap, hasMacBridge, maxMemory, hasJit, hasSmpJit, maxCpus, memory: Math.max(512, Math.min(4096, Math.floor(maxMemory / 2))), ready, resources: hardwareBackend ? qemuResources : resources, root, android: androidCaps};
+        return {backend: hardwareBackend ? 'qemu' : 'native', hasTap, hasMacBridge, maxMemory, hasJit, hasSmpJit, maxCpus, memory: Math.max(512, Math.min(4096, Math.floor(maxMemory / 2))), ready, resources: hardwareBackend ? qemuResources : resources, root, android: androidCaps, storage, storageError};
     });
     ipcMain.handle('tap-adapters', async event => {trusted(event); return hasMacBridge ? macBridgeAdapters() : tapAdapters();});
     ipcMain.handle('network-setup', async (event, action, selected) => {
@@ -313,12 +335,18 @@ async function main() {
     });
     ipcMain.handle('choose-storage', async event => {
         trusted(event); if (vm || booting) throw new Error('Shut down before changing storage');
-        const result = await dialog.showOpenDialog(window, {properties: ['openDirectory', 'createDirectory']});
-        if (!result.canceled) storage = result.filePaths[0];
+        const result = await dialog.showOpenDialog(window, {defaultPath: storage, properties: ['openDirectory', 'createDirectory']});
+        if (!result.canceled && result.filePaths[0]) await saveStorage(result.filePaths[0]);
         return storage ?? null;
+    });
+    ipcMain.handle('temporary-storage', async event => {
+        trusted(event); if (vm || booting) throw new Error('Shut down before changing storage');
+        await saveStorage(undefined);
     });
     ipcMain.handle('boot', async (event, options) => {
         trusted(event); if (vm || booting || networkChanging) throw new Error('A guest is already running or network setup is in progress');
+        if (storageError) throw new Error(storageError);
+        if (storage) await checkStorage(storage);
         await loadFeatures();
         const guest = guestName(options?.guest ?? 'debian');
         const caps = guest === 'android' ? androidCaps : {hasJit, hasSmpJit, maxCpus, maxMemory};
