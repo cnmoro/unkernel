@@ -8,6 +8,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <winioctl.h>
 #include <bcrypt.h>
 #include <io.h>
 #include <fcntl.h>
@@ -87,7 +88,24 @@ int native_disk_open(const char *path, int ro, uint64_t *size) {
 int64_t native_disk_read(int fd, void *buf, size_t len, uint64_t offset) { if (_lseeki64(fd, offset, SEEK_SET) < 0) return -1; return _read(fd, buf, (unsigned)len); }
 int64_t native_disk_write(int fd, const void *buf, size_t len, uint64_t offset) { if (_lseeki64(fd, offset, SEEK_SET) < 0) return -1; return _write(fd, buf, (unsigned)len); }
 int native_disk_flush(int fd) { return _commit(fd); }
-int native_disk_resize(int fd, uint64_t size) { return _chsize_s(fd, size); }
+static int sparse_handle(HANDLE h) {
+    DWORD returned;
+    if (!DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &returned, NULL)) {errno = ENOTSUP; return -1;}
+    return 0;
+}
+int native_sparse_file(const char *path) {
+    wchar_t *p = wide(path); if (!p) return -1;
+    HANDLE h = CreateFileW(p, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL); free(p);
+    if (h == INVALID_HANDLE_VALUE) {errno = EACCES; return -1;}
+    int result = GetFileType(h) == FILE_TYPE_DISK ? sparse_handle(h) : -1;
+    CloseHandle(h); return result;
+}
+int native_disk_resize(int fd, uint64_t size) {
+    HANDLE h = (HANDLE)_get_osfhandle(fd); LARGE_INTEGER end; end.QuadPart = size;
+    if (sparse_handle(h)) return -1;
+    if (!SetFilePointerEx(h, end, NULL, FILE_BEGIN) || !SetEndOfFile(h)) {errno = ENOSPC; return -1;}
+    return 0;
+}
 void native_disk_close(int fd) { _close(fd); }
 int native_file_size(FILE *file, uint64_t *size) { struct _stati64 s; if (_fstati64(_fileno(file), &s) || s.st_size < 1) return -1; *size = s.st_size; return 0; }
 static VOID WINAPI fiber_entry(void *entry) { ((void (*)(void))entry)(); abort(); }
@@ -152,6 +170,7 @@ int64_t native_disk_write(int fd, const void *buf, size_t len, uint64_t offset) 
 int native_disk_flush(int fd) { return fsync(fd); }
 FILE *native_initrd_open(const char *path) { return fopen(path, "rb"); }
 int native_disk_resize(int fd, uint64_t size) { return ftruncate(fd, size); }
+int native_sparse_file(const char *path) {return 0; /* POSIX files support holes through truncate/write. */}
 void native_disk_close(int fd) { close(fd); }
 int native_file_size(FILE *file, uint64_t *size) { struct stat s; if (fstat(fileno(file), &s) || s.st_size < 1) return -1; *size = s.st_size; return 0; }
 #if defined(__APPLE__) && defined(__aarch64__)

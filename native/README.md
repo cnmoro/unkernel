@@ -128,7 +128,10 @@ vendor/build/native/host/unkernel-native --grow-disk /path/to/new-data.img --siz
 ```
 
 Never shrink an existing disk. The runtime takes an exclusive lock on writable
-images and rejects a second writer. The native file backend propagates flushes
+images and rejects a second writer. Windows disk creation/import/growth requests sparse files explicitly; use a
+filesystem supporting them, such as NTFS. A 64 GiB logical image therefore does
+not reserve 64 GiB immediately.
+The native file backend propagates flushes
 to the host and reports final flush failures as failures. A crash or host power
 loss can still lose recent writes or require ext4 recovery. Copy a stopped disk
 for a backup; these mechanisms are not a guarantee against corruption.
@@ -158,6 +161,24 @@ The output directory under `vendor/build/native/packages/` contains
 the executable is not a single-file distribution. This is an unsigned development
 build. Packaging does not imply a Windows hardware validation or a public release.
 Linux packaging uses the same script with `linux x64` and the Linux executable.
+For JIT packages, keep the pinned Wasmtime extraction available for its license,
+or set `KW_NATIVE_WASMTIME_LICENSE` to that license file. Packages include a
+`build.json` recording the source commit, dirty-tree status and enabled backends.
+
+With NSIS installed, generate a per-user installer from the complete package:
+
+```sh
+python3 native/desktop/installer.py \
+  'vendor/build/native/packages/Unkernel Desktop-win32-x64' \
+  vendor/build/native/packages/Unkernel-Desktop-Setup.exe
+```
+
+`MAKENSIS` overrides the compiler path. The installer requires no administrator
+rights and creates Start menu shortcuts. Its uninstaller enumerates packaged
+files instead of recursively deleting the installation directory, preserving
+untracked user disks. Close the application before updating or uninstalling.
+The installer is an unsigned development artifact; public distribution still
+requires the corresponding source bundle and production signing workflow.
 
 ## macOS ARM64
 
@@ -166,8 +187,10 @@ It does not supply macOS libslirp dependencies and is not a usable networking
 release by itself. On a real Apple Silicon Mac, install CMake and libslirp, build
 against the generated C and pinned WABT source with the native Apple compiler,
 and package using `node native/desktop/package.mjs darwin arm64`.
-Packaging bundled dylibs, signing/notarization and execution on a real Mac still
-need validation. Do not advertise the compile-only artifact as a finished Mac app.
+Packaging must run on macOS: `macos-libraries.py` copies non-system dylibs,
+rewrites their loader paths and applies ad-hoc signatures with JIT entitlements.
+Real-Mac execution, Developer ID signing and notarization still need validation.
+Do not advertise the compile-only artifact as a finished Mac app.
 
 ## Checks and current limits
 
@@ -180,7 +203,16 @@ NATIVE_EXE=/absolute/path/to/unkernel-native \
 NATIVE_INITRD=/absolute/path/to/base.cpio NATIVE_DISTRO=/absolute/path/to/debian.erofs \
   node native/tests/integration.ts
 KW_NATIVE_RESOURCES=/absolute/path/to/assets node native/desktop/test.cjs
+node native/tests/crash-recovery.ts
+# Optional external download, isolated to a disposable guest:
+NATIVE_NETWORK_INSTALL=1 node native/tests/tailscale.ts
 ```
+
+The crash test uses its own temporary disk, confirms an initial write, kills the
+host during subsequent writes and checks recovery of a previously synced marker.
+It does not simulate a host power failure or guarantee preservation of unsynced
+writes. The Tailscale test checks installation, `/dev/net/tun` and daemon startup;
+authenticated tailnet traffic requires a separate end-to-end check.
 
 On a headless Linux builder, run the desktop test under `xvfb-run -a`.
 `high-memory.c`, run as PID 1 with 8 GiB, writes and verifies a 5 GiB allocation
@@ -194,7 +226,7 @@ in `free` is not considered sufficient validation.
 | 3. More than 4 GiB RAM | Linux 8 GiB boot and 5 GiB allocation verified |
 | 4. Debian/systemd, then SMP | Linux 2/4-CPU kernel tests pass; 2-CPU systemd/network/desktop tests pass; Windows/Wine 2-CPU kernel tests pass; real Windows/Mac SMP pending |
 | 5. Persistent disk, import, growth | Importer tests and Linux forced-kill/reboot recovery pass |
-| 6. Local networking and mapped folders | HTTPS, read/write and read-only tests pass on Linux and Windows/Wine |
+| 6. Local networking and mapped folders | HTTPS and folder tests pass; Tailscale installation/daemon startup pass on Linux; authenticated tailnet traffic pending |
 | 7. Native JIT | Cranelift backend implemented; kernel and high-memory checks pass; performance tuning in progress |
 | 8. Desktop window | Terminal/graphical session, resize, sharing, reboot and 8→12 GiB growth pass on Linux |
 | 9. Windows/macOS delivery | Windows cross-build/Wine tested; real Windows/Mac validation pending |

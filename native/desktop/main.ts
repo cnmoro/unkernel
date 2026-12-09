@@ -30,6 +30,9 @@ let booting = false, closing = false;
 let vnc: WebSocketServer | undefined;
 let bootLog = '';
 const maxMemory = Math.max(512, Math.min(262144, Math.floor(os.totalmem() / 1048576) - 2048));
+async function prepareFile(file: string) {
+    if (process.platform === 'win32') await run(executable, ['--sparse-file', file]);
+}
 
 async function dataDisk(gib: number) {
     if (!storage) return undefined;
@@ -37,8 +40,9 @@ async function dataDisk(gib: number) {
     if (!existsSync(destination)) {
         const image = await readKwsparse(await fs.readFile(template));
         const temporary = path.join(storage, `.unkernel-create-${randomBytes(8).toString('hex')}`);
-        const file = await fs.open(temporary, 'wx', 0o600);
+        let file = await fs.open(temporary, 'wx', 0o600);
         try {
+            if (process.platform === 'win32') {await file.close(); await prepareFile(temporary); file = await fs.open(temporary, 'r+');}
             await file.truncate(Math.max(image.size, gib * 1024 ** 3));
             for (let i = 0; i < image.indices.length; i++) {
                 const bytes = image.block(i); let written = 0;
@@ -114,7 +118,10 @@ async function main() {
         if (!vm || closing) return;
         event.preventDefault(); closing = true;
         report('Shutting down Debian and flushing its disk…');
-        void vm.shutdown().then(() => window.destroy()).catch(error => {
+        void vm.shutdown().then(code => {
+            if (code !== 0) throw new Error(`Native runtime stopped with code ${code}; disk flush could not be confirmed.`);
+            window.destroy();
+        }).catch(error => {
             closing = false; report(String(error));
             void dialog.showMessageBox(window, {type: 'error', message: 'Debian did not shut down cleanly.', detail: 'The window is staying open so you can inspect the terminal and retry.', buttons: ['OK']});
         });
@@ -175,7 +182,7 @@ async function main() {
         const selected = await dialog.showOpenDialog(window, {title: 'Choose the unkernel-data folder of a stopped browser session', properties: ['openDirectory']});
         if (selected.canceled) return null;
         booting = true;
-        try { return await importFolder(selected.filePaths[0]!, destination); }
+        try { return await importFolder(selected.filePaths[0]!, destination, prepareFile); }
         finally { booting = false; }
     });
     ipcMain.handle('desktop', async event => {trusted(event); return startVnc();});

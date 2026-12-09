@@ -165,6 +165,18 @@ def publish(source, destination, importer):
     fd, temporary = tempfile.mkstemp(prefix=".unkernel-import-", dir=destination.parent)
     try:
         with os.fdopen(fd, "w+b") as out:
+            if os.name == 'nt':
+                import ctypes
+                from ctypes import wintypes
+                import msvcrt
+                kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+                control = kernel.DeviceIoControl
+                control.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                    ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+                control.restype = wintypes.BOOL
+                returned = wintypes.DWORD()
+                if not control(msvcrt.get_osfhandle(out.fileno()), 0x900C4, None, 0, None, 0, ctypes.byref(returned), None):
+                    raise ctypes.WinError(ctypes.get_last_error())
             size = importer(source, out)
             out.flush(); os.fsync(out.fileno())
         # Atomic no-clobber publication on the same filesystem.

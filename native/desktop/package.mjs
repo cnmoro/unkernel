@@ -6,6 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const [platform = process.platform, arch = process.arch] = process.argv.slice(2);
@@ -22,7 +23,8 @@ try {
     await fs.writeFile(path.join(app, 'package.json'), JSON.stringify({name: pkg.name, version: pkg.version, main: 'dist/main.cjs', license: pkg.license}));
     await fs.copyFile(runtime, path.join(resources, platform === 'win32' ? 'unkernel-native.exe' : 'unkernel-native'));
     const jitLibrary = platform === 'win32' ? 'wasmtime.dll' : platform === 'darwin' ? 'libwasmtime.dylib' : 'libwasmtime.so';
-    try {await fs.copyFile(path.join(path.dirname(runtime), jitLibrary), path.join(resources, jitLibrary));}
+    let hasJit = false;
+    try {await fs.copyFile(path.join(path.dirname(runtime), jitLibrary), path.join(resources, jitLibrary)); hasJit = true;}
     catch (error) {if (error.code !== 'ENOENT') throw error;}
     if (platform !== 'win32') await fs.chmod(path.join(resources, 'unkernel-native'), 0o755);
     if (process.env.KW_NATIVE_SMP_RUNTIME) {
@@ -38,9 +40,28 @@ try {
     }
     // Preserve upstream licensing. Release source archives are distributed
     // separately; do not describe this experimental package as signed/released.
+    const licenses = path.join(resources, 'licenses'); await fs.mkdir(licenses, {recursive: true});
+    await fs.copyFile(path.join(root, 'vendor/src/wabt-native/LICENSE'), path.join(licenses, 'WABT.txt'));
+    for (const [name, file] of [
+        ['noVNC', '@novnc/novnc/LICENSE.txt'], ['noVNC-MPL', '@novnc/novnc/docs/LICENSE.MPL-2.0'],
+        ['noVNC-BSD2', '@novnc/novnc/docs/LICENSE.BSD-2-Clause'], ['noVNC-BSD3', '@novnc/novnc/docs/LICENSE.BSD-3-Clause'],
+        ['noVNC-OFL', '@novnc/novnc/docs/LICENSE.OFL-1.1'], ['xterm', '@xterm/xterm/LICENSE'],
+        ['xterm-fit', '@xterm/addon-fit/LICENSE'], ['ws', 'ws/LICENSE'],
+    ]) await fs.copyFile(path.join(here, 'node_modules', file), path.join(licenses, `${name}.txt`));
+    if (hasJit) {
+        const target = platform === 'win32' ? 'x86_64-windows' : platform === 'darwin' ? 'aarch64-macos' : 'x86_64-linux';
+        const license = process.env.KW_NATIVE_WASMTIME_LICENSE ?? path.join(root, `vendor/toolchain/wasmtime-${target}/wasmtime-v48.0.11-${target}-c-api/LICENSE`);
+        await fs.copyFile(license, path.join(licenses, 'Wasmtime.txt'));
+    }
+    await fs.writeFile(path.join(resources, 'build.json'), JSON.stringify({
+        commit: execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim(),
+        dirty: !!execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {cwd: root, encoding: 'utf8'}).trim(),
+        platform, arch, version: pkg.version, jit: hasJit, smp: !!process.env.KW_NATIVE_SMP_RUNTIME,
+    }, null, 2));
     await fs.copyFile(path.join(root, 'LICENSE'), path.join(resources, 'LICENSE'));
     await fs.copyFile(path.join(root, 'native/README.md'), path.join(resources, 'README.md'));
     await fs.writeFile(path.join(resources, 'SOURCE.txt'), 'Source: https://github.com/cnmoro/unkernel/tree/feat/native-desktop\nBuild instructions: native/README.md\nWABT: https://github.com/WebAssembly/wabt/tree/1.0.39 (Apache-2.0)\nWindows libraries: https://repo.msys2.org/mingw/mingw64/; package pins in native/windows-deps.sh\nThis is an unsigned development build.\n');
+    if (platform === 'darwin') execFileSync('python3', [path.join(here, 'macos-libraries.py'), resources], {stdio: 'inherit'});
     const sums = [];
     for (const name of await fs.readdir(resources)) {
         const file = path.join(resources, name); if (!(await fs.stat(file)).isFile()) continue;

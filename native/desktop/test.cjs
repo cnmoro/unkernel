@@ -15,6 +15,7 @@ const os = require('node:os');
         for (const reboot of [false, true]) {
             app = await electron.launch({args: [__dirname], env: process.env});
             await app.evaluate(({dialog}, folder) => { dialog.showOpenDialog = async () => ({canceled: false, filePaths: [folder]}); }, folder);
+            await app.evaluate(({dialog}, file) => { dialog.showSaveDialog = async () => ({canceled: false, filePath: file}); }, path.join(folder, 'diagnostics.json'));
             const page = await app.firstWindow(); page.setDefaultTimeout(30000);
             const errors = []; page.on('pageerror', error => errors.push(error.message));
             await page.waitForFunction(() => !document.querySelector('#boot').disabled);
@@ -52,6 +53,13 @@ const os = require('node:os');
                 catch (error) {if (Date.now() > end) throw error; await new Promise(r => setTimeout(r, 200));}
             }
             await page.screenshot({path: path.join(screenshots, `terminal-${reboot ? 'reboot' : 'first'}.png`)});
+            await page.locator('summary').click();
+            await page.locator('#diagnostics').click();
+            await page.waitForFunction(() => document.querySelector('#status').textContent === 'Diagnostics exported');
+            const diagnostics = JSON.parse(await fs.readFile(path.join(folder, 'diagnostics.json'), 'utf8'));
+            assert.equal(diagnostics.running, true);
+            assert.equal(diagnostics.platform, process.platform);
+            assert.match(diagnostics.bootLog, /native: AOT kernel/);
             await page.locator('#shutdown').click();
             await page.waitForFunction(() => document.querySelector('#status').textContent === 'Shut down · disk flushed', {}, {timeout: 120000});
             assert.deepEqual(errors, []);

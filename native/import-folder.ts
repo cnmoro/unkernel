@@ -24,7 +24,7 @@ async function write(file: fs.FileHandle, bytes: Uint8Array, position: number) {
     while (done < bytes.length) {const r = await file.write(bytes, done, bytes.length - done, position + done); if (!r.bytesWritten) throw new Error('Disk write made no progress'); done += r.bytesWritten;}
 }
 /** Import only from a stopped browser disk, without changing its files. */
-export async function importFolder(source: string, destination: string) {
+export async function importFolder(source: string, destination: string, prepareFile?: (file: string) => Promise<void>) {
     const manifest = path.join(source, 'disk.json');
     const before = await signature(manifest);
     if ((await fs.stat(manifest)).size > 65536) throw new Error('Invalid disk manifest size');
@@ -35,8 +35,9 @@ export async function importFolder(source: string, destination: string) {
     const size = integer(legacy && meta.version === undefined ? Number(legacy[1]) : meta.size, blockSize, 1024 ** 4);
     if (size % blockSize || (!legacy && (meta.version !== 2 || meta.identity !== `unkernel-folder-v2 size=${size} bs=4096`))) throw new Error('Unsupported browser disk format');
     const temporary = path.join(path.dirname(destination), `.unkernel-import-${randomBytes(12).toString('hex')}`);
-    const out = await fs.open(temporary, 'wx', 0o600);
+    let out = await fs.open(temporary, 'wx', 0o600);
     try {
+        if (prepareFile) {await out.close(); await prepareFile(temporary); out = await fs.open(temporary, 'r+');}
         await out.truncate(size);
         const snapshots = new Map<string, string>();
         const apply = async (name: string, generation?: number, seen?: Set<number>) => {

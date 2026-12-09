@@ -18,6 +18,7 @@ export interface NativeOptions {
     data?: string;
     memoryMiB?: number;
     cpus?: number;
+    jit?: boolean;
     timeout?: number;
     onConsole?: (data: string) => void;
     onLog?: (data: string) => void;
@@ -78,6 +79,7 @@ export class NativeMachine {
         if (!address || typeof address === 'string') throw new Error('Missing native bridge address');
         const args = ['--initrd', options.initrd, '--memory', String(options.memoryMiB ?? 2048), '--append', 'console=hvc0 kw.growdata=1', '--bridge', String(address.port)];
         if (options.cpus !== undefined) args.push('--cpus', String(options.cpus));
+        if (options.jit === false) args.push('--no-jit');
         if (options.distro) args.push('--disk-ro', options.distro);
         if (options.data) args.push('--disk', options.data);
         if (options.timeout) args.push('--timeout', String(options.timeout));
@@ -147,10 +149,19 @@ export class NativeMachine {
     }
     async shutdown() {
         if (this.#ended) return this.exited;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const shutdown = async () => {
+            try {
+                const result = await this.exec('/sbin/shutdown', ['-h', 'now'], {user: 'root'});
+                if (result.exitCode !== 0) throw new Error(result.stderr || 'Guest shutdown failed');
+            } catch (error) { if (!this.#ended) throw error; }
+            return this.exited;
+        };
         try {
-            const result = await this.exec('/sbin/shutdown', ['-h', 'now'], {user: 'root'});
-            if (result.exitCode !== 0) throw new Error(result.stderr || 'Guest shutdown failed');
-        } catch (error) { if (!this.#ended) throw error; }
-        return this.exited;
+            return await Promise.race([shutdown(), new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error('Debian did not finish shutting down within 120 seconds; inspect its terminal and retry.')), 120000);
+                timer.unref();
+            })]);
+        } finally {clearTimeout(timer);}
     }
 }

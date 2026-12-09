@@ -408,7 +408,7 @@ static void open_disk(const char *path, int ro) {
     disks[disk_count++] = (struct disk){fd, ro, size};
 }
 static int native_main(int argc, char **argv) {
-    uint64_t mib = 512, seconds = 0, grow_gib = 0; const char *initrd_path = NULL, *grow_path = NULL;
+    uint64_t mib = 512, seconds = 0, grow_gib = 0; const char *initrd_path = NULL, *grow_path = NULL, *sparse_path = NULL;
     atexit(cleanup);
 #ifdef KW_NATIVE_NETWORK
     if (net_open()) fatal("cannot initialize local network");
@@ -418,13 +418,14 @@ static int native_main(int argc, char **argv) {
         if (!strcmp(argv[i], "--no-jit")) {use_jit = 0; continue;}
 #endif
         if (!strcmp(argv[i], "--help")) {
-            puts("unkernel-native --initrd FILE [--memory MiB] [--append CMDLINE] [--disk-ro FILE] [--disk FILE] [--timeout SECONDS] [--forward HOST:GUEST] [--bridge PORT]\nunkernel-native --grow-disk FILE --size-gib N\nDisks are attached in argument order. Forward syntax has no spaces and binds only loopback. This build uses one CPU. JIT-enabled builds accept --no-jit."); return 0;
+            puts("unkernel-native --initrd FILE [--memory MiB] [--cpus N] [--append CMDLINE] [--disk-ro FILE] [--disk FILE] [--timeout SECONDS] [--forward HOST:GUEST] [--bridge PORT]\nunkernel-native --grow-disk FILE --size-gib N\nDisks are attached in argument order. Forward syntax has no spaces and binds only loopback. Multiple CPUs require an SMP build. JIT-enabled builds accept --no-jit."); return 0;
         }
         if (i + 1 >= argc) fatal("missing option value");
         const char *key = argv[i++], *value = argv[i];
         if (!strcmp(key, "--memory")) mib = number(value);
         else if (!strcmp(key, "--cpus")) { uint64_t n = number(value); if (!n || n > 16) fatal("CPU count must be 1..16"); cpu_count = n; }
         else if (!strcmp(key, "--grow-disk")) grow_path = value;
+        else if (!strcmp(key, "--sparse-file")) sparse_path = value;
         else if (!strcmp(key, "--size-gib")) grow_gib = number(value);
         else if (!strcmp(key, "--timeout")) seconds = number(value);
         else if (!strcmp(key, "--append")) cmdline = value;
@@ -439,6 +440,11 @@ static int native_main(int argc, char **argv) {
         }
 #endif
         else fatal("unknown option; use --help");
+    }
+    if (sparse_path) {
+        if (argc != 3) fatal("use --sparse-file FILE alone");
+        if (native_sparse_file(sparse_path)) {perror("sparse file (choose a filesystem supporting sparse files, such as NTFS)"); return 1;}
+        return 0;
     }
     if (grow_path || grow_gib) {
         if (!grow_path || !grow_gib || grow_gib > 1024 || disk_count || initrd_path) fatal("use --grow-disk FILE --size-gib N (1..1024), without boot options");
