@@ -270,7 +270,7 @@ requires a stopped guest; the next boot expands ext4 through `kw.growdata=1`.
 The desktop button starts XFCE and connects to guest-local TigerVNC through the
 packet bridge. The native client negotiates lossless Tight at compression level 0
 and CopyRect, avoiding JPEG encoding in the emulated guest. Both ends of the
-loopback bridge disable TCP packet coalescing to avoid delayed-ACK stalls on
+loopback bridge disable Nagle buffering to avoid delayed-ACK stalls on
 small input and display messages. Its resolution follows the window size. The terminal stays
 available as a separate view. Closing the window requests a guest shutdown; on
 failure the window stays open for inspection rather than silently killing Linux.
@@ -401,6 +401,26 @@ node native/tests/crash-recovery.ts
 # Optional external download, isolated to a disposable guest:
 NATIVE_NETWORK_INSTALL=1 node native/tests/tailscale.ts
 ```
+
+The native display regression moves an X11 child window 60 times over a textured
+background, checks the exposed pixels against the source image, reconnects VNC,
+and repeats. It exercises the packaged encoding negotiation as well as repainting:
+
+```sh
+node --test native/tests/vnc-encodings.ts native/tests/package-config.ts
+PAINT_TEXTURE=1 KW_NATIVE_RESOURCES=/absolute/path/to/assets \
+  node native/desktop/performance.cjs
+```
+
+Use `xvfb-run -a` before `node` on headless Linux. Set `NATIVE_DESKTOP_EXE` instead
+of `KW_NATIVE_RESOURCES` to test a packaged app. For an interleaved comparison,
+set `PAINT_MODES=tight,local,tight,local,tight,local`; `tight` restores the previous
+JPEG/compression preferences only inside the test. Discard the first cold sample,
+keep CPU/JIT settings identical, and avoid other CPU-intensive work. The reported
+durations include the workload's intentional 30 Hz pacing; they are not a game
+FPS benchmark. Pixel differences in `tight` can include expected JPEG loss;
+`local` and `default` require exact pixels. `default` tests the shipped settings
+without overriding the negotiated encodings.
 
 The crash test uses its own temporary disk, confirms an initial write, kills the
 host during subsequent writes with a shared folder mounted, and checks recovery

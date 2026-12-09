@@ -53,15 +53,18 @@ const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:
   for(const [index,mode] of (process.env.PAINT_MODES??'default,default,default').split(',').entries()){
    if(index){await page.evaluate(mode=>{window.paintMode=mode;window.paintSockets.at(-1).close();},mode);await page.waitForFunction(()=>document.querySelector('#status').textContent==='Desktop disconnected');await page.locator('#desktop-tab').click();await page.waitForFunction(()=>document.querySelector('#status').textContent==='Running');}
    else await page.evaluate(mode=>window.paintMode=mode,mode);
+   // Keep the server cursor outside the measured surface as well as the host cursor.
+   const canvasBox=await page.locator('#desktop canvas').boundingBox();
+   await page.mouse.move(canvasBox.x+canvasBox.width-8,canvasBox.y+canvasBox.height-8);await page.mouse.move(5,5);
    if(mode==='default'){const offered=await page.evaluate(()=>window.paintEncodings);assert.ok(offered.includes(7)&&offered.includes(-256));assert.ok(!offered.some(n=>(n>=-32&&n<=-23)||[21,50,-260,16].includes(n)));}
    const stop=`stop-${index}`,resultName=`result-${index}.json`,errorName=`error-${index}.txt`; 
    await page.evaluate(({textured,stop,resultName,errorName})=>{
     window.paintMismatches=()=>{
-     const c=document.querySelector('#desktop canvas'),pixels=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let bad=0;
+     const c=document.querySelector('#desktop canvas'),pixels=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let bad=0;window.paintDiffs=[];
      for(let y=100;y<390;y+=13)for(let x=100;x<750;x+=17){
       const child=x>=100&&x<340&&y>=100&&y<280,flat=!textured||(x>=610&&x<710&&y>=200&&y<310);
       const expected=child?[221,68,34]:flat?[34,51,68]:[(x*3+y*19)%256,(x*7^y*11)%256,(x*13+y*17)%256];
-      const i=((y+10)*c.width+x+10)*4;if(expected.some((v,ch)=>pixels[i+ch]!==v))bad++;
+      const i=((y+10)*c.width+x+10)*4;if(expected.some((v,ch)=>pixels[i+ch]!==v)){bad++;if(window.paintDiffs.length<12)window.paintDiffs.push({x,y,expected,actual:[...pixels.slice(i,i+3)]});}
      }
      return bad;
     };
@@ -86,6 +89,6 @@ const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:
    const stopped=Date.now()+30000;for(;;){if(await fs.stat(path.join(folder,stop+'.done')).catch(()=>null))break;if(Date.now()>stopped)throw new Error('Paint helper did not stop');await new Promise(r=>setTimeout(r,100));}
   }
   console.log('PAINT_RESULTS',JSON.stringify(results));await page.locator('#shutdown').click();await page.waitForFunction(()=>document.querySelector('#status').textContent==='Shut down · disk flushed',{}, {timeout:120000});
- }catch(e){console.error('FIXTURE',folder);if(app){const p=await app.firstWindow();await p.screenshot({path:path.join(process.env.NATIVE_SCREENSHOTS??os.tmpdir(),'native-paint-failure.png')});console.error(await p.evaluate(()=>document.querySelector('#log').textContent.slice(-2000)));}throw e;
+ }catch(e){console.error('FIXTURE',folder);if(app){const p=await app.firstWindow();await p.screenshot({path:path.join(process.env.NATIVE_SCREENSHOTS??os.tmpdir(),'native-paint-failure.png')});console.error(await p.evaluate(()=>({log:document.querySelector('#log').textContent.slice(-2000),mode:window.paintMode,encodings:window.paintEncodings,samples:window.paintSamples?.slice(-3),diffs:window.paintDiffs})));}throw e;
  }finally{if(app)await app.close();await fs.rm(folder,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});
