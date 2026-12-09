@@ -403,7 +403,7 @@ NATIVE_NETWORK_INSTALL=1 node native/tests/tailscale.ts
 ```
 
 Measured display results and the comparison methodology are in
-[PERFORMANCE.md](PERFORMANCE.md).
+[PERFORMANCE.md](https://github.com/cnmoro/unkernel/blob/feat/native-desktop/native/PERFORMANCE.md).
 
 The native display regression moves an X11 child window 60 times over a textured
 background, checks the exposed pixels against the source image, reconnects VNC,

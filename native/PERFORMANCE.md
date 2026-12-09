@@ -82,3 +82,30 @@ The guest CPU remains emulated and XFCE/TigerVNC render in software. This does
 not add GPU passthrough or hardware virtualization. Test the replacement package
 with the same RAM/CPU/JIT settings and the same saved disk when comparing on a
 particular Windows PC.
+
+## Package validation
+
+The full [native desktop CI matrix, run 48270773949](https://github.com/cnmoro/unkernel/actions/runs/48270773949)
+passed on Linux x64, Windows x64 and macOS ARM64. Both packaged-app repaint
+rounds on every platform had zero final pixel mismatches. The suite also passed
+XFCE drawing, resizing, folder sharing, shutdown, reboot and disk growth.
+These are correctness checks; their short settling period is not the timing
+comparison above. The production package commit is `85c34d1`.
+
+The final Windows installer was assembled from that tested CI application.
+A separate upgrade check uses the previously delivered Windows runtime and guest
+image to create a disk and install a small Debian package. It then boots the same
+disk with the new CI runtime/image, checks dpkg registration and package contents,
+a user file, the desktop server, shared-folder writes and clean shutdown. This
+upgrade check passed under Wine with the actual old and new Windows binaries;
+it does not use or modify the user's persistent folder.
+
+```sh
+NATIVE_OLD_RESOURCES=/path/to/previous/resources/native \
+NATIVE_NEW_RESOURCES=/path/to/new/resources/native \
+  node native/tests/package-upgrade.ts
+```
+
+`NATIVE_OLD_EXE` and `NATIVE_NEW_EXE` optionally select launcher wrappers (for
+example, Wine). Without them, the test uses the native executable in each resource
+directory. It creates and removes its own disposable disk.
