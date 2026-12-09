@@ -3,6 +3,7 @@
 // Real xfwm4 dragging and GTK clipboard shortcuts, not child-window animation.
 const {_electron: electron} = require('playwright');
 const assert = require('node:assert/strict');
+const {PNG} = require('pngjs');
 const fs = require('node:fs/promises'), path = require('node:path'), os = require('node:os');
 (async () => {
     const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'native-interaction-'));
@@ -41,7 +42,9 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
         await page.locator('#readonly').uncheck(); await page.locator('#mount').click();
         await page.waitForFunction(() => document.querySelector('#status').textContent.includes('/mnt/folder1'));
         await new Promise(resolve => setTimeout(resolve, Number(process.env.INTERACTION_SETTLE_MS ?? 120000)));
-        await page.evaluate(() => {const c=document.querySelector('#desktop canvas');window.interactionReference=c.getContext('2d').getImageData(0,0,c.width,c.height);});
+        // Read the composited screenshot, never getImageData on the VNC canvas:
+        // repeated canvas readback can make Chromium switch to software rendering.
+        const reference = PNG.sync.read(await page.screenshot({scale: 'css'}));
         await page.evaluate(() => window.nativeLinux.write('DISPLAY=:1 XAUTHORITY=/run/kw-desktop/Xauthority python3 /mnt/folder1/probe.py /mnt/folder1 > /mnt/folder1/probe.log 2>&1\r'));
         let initial = await state();
         console.log('INTERACTION_CONFIG', JSON.stringify({cpus: await page.locator('#cpus').inputValue(), memoryMiB: await page.locator('#memory').inputValue(), outlines: process.env.INTERACTION_OUTLINES === '1', compositor: initial.compositor, frame: initial.frame, client: initial.client}));
@@ -98,14 +101,23 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
         }
         await page.mouse.up(); const released = Date.now();
         await page.mouse.move(bounds.x + bounds.width - 5, bounds.y + bounds.height - 5); await page.mouse.move(5, 5);
-        await page.waitForFunction(({x, y}) => {
-            const c = document.querySelector('#desktop canvas'), data = c.getContext('2d').getImageData(x + 25, y + 60, 180, 120).data;
-            const reference=window.interactionReference;
-            for (let yy=0;yy<120;yy++)for(let xx=0;xx<180;xx++){const p=(yy*180+xx)*4, r=((y+60+yy)*reference.width+x+25+xx)*4;for(let channel=0;channel<3;channel++)if(data[p+channel]!==reference.data[r+channel])return false;}
-            return true;
-        }, initial.frame, {timeout: 60000});
+        const region = {x: Math.round(bounds.x + initial.frame.x + 25), y: Math.round(bounds.y + initial.frame.y + 60), width: 180, height: 120};
+        let clean = false;
+        const deadline = released + 60000;
+        while (Date.now() < deadline) {
+            const sample = PNG.sync.read(await page.screenshot({clip: region, scale: 'css'}));
+            clean = true;
+            for (let y = 0; y < sample.height && clean; y++) for (let x = 0; x < sample.width && clean; x++) {
+                const p = (y * sample.width + x) * 4, r = ((region.y + y) * reference.width + region.x + x) * 4;
+                for (let channel = 0; channel < 3; channel++) if (sample.data[p + channel] !== reference.data[r + channel]) {clean = false; break;}
+            }
+            if (clean) break;
+            await new Promise(r => setTimeout(r, 16));
+        }
+        assert.ok(clean, 'Exposed desktop pixels must match the pre-window background');
         const cleared = Date.now();
         const final = await state(s => s.frame.x > initial.frame.x + 200);
+        assert.ok(cleared - released < 1500, `Repaint after release took ${cleared - released} ms (limit 1500 ms)`);
         console.log('XFWM_DRAG', JSON.stringify({inputMs: released - started, repaintAfterReleaseMs: cleared - released, old: initial.frame, final: final.frame}));
         assert.deepEqual(errors, []);
         await fs.writeFile(path.join(folder, 'stop'), '');

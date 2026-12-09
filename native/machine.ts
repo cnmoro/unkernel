@@ -161,6 +161,20 @@ export class NativeMachine {
     terminal(cols = 100, rows = 30) { return spawnPty(this.vsock, this.#guest === 'android' ? '/system/bin/sh' : undefined, [], {cols, rows, ...(this.#guest === 'android' ? {user: 'root'} : {})}); }
     connect(port: number) { return connectGuest(this.vsock, port); }
     async lanDhcp() {
+        // kwnet was designed for a terminating host TCP stack. Its wire ABI
+        // doesn't carry gso_size/MSS metadata. Let Linux segment LAN traffic
+        // using each connection's negotiated MSS, including reduced-MTU paths.
+        const offload = await this.exec('/usr/bin/python3', ['-c', `
+import array, fcntl, socket, struct
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    for command in (0x1f, 0x17, 0x1e, 0x16):
+        value = array.array('I', [command, 0])
+        request = struct.pack('16sP16x', b'eth0', value.buffer_info()[0])
+        fcntl.ioctl(sock, 0x8946, request)
+        if command in (0x1e, 0x16) and value[1]:
+            raise RuntimeError('LAN transmit offload is still enabled')
+`], {user: 'root'});
+        if (offload.exitCode !== 0) throw new Error(offload.stderr || 'Could not configure LAN segmentation');
         // The image's one-shot DHCP is sufficient for NAT. A router lease
         // needs retries while the bridge comes up, and renewal for long runs.
         const result = await this.exec('/usr/bin/systemd-run', ['--unit=unkernel-lan-dhcp', '--property=Restart=always', '--property=RestartSec=5',

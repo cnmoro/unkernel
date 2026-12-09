@@ -32,6 +32,8 @@ bridge with your physical **wired Ethernet** adapter:
    In Customize, enable the **TAP-Windows6** adapter component. Driver installation
    requires administrator rights; no VPN account, tunnel or subscription is needed.
    Wintun and DCO adapters are different devices and cannot be selected here.
+   If OpenVPN is already installed and its TAP adapter is in use, create a
+   separate adapter with its `tapctl` utility before proceeding.
 2. Open Windows Network Connections (`Win+R`, `ncpa.cpl`). Select the dedicated
    TAP adapter and your wired Ethernet adapter; right-click **Bridge Connections**.
    This administrator operation can briefly reconnect Windows. Do not bridge an
@@ -52,7 +54,9 @@ This backend is not offered for macOS or Wi-Fi. NAT remains available everywhere
 To undo: shut down Debian, remove the adapters from the Windows Network Bridge,
 and select NAT in Unkernel. Removing a bridge or TAP adapter does not change the
 persistent guest disk. An unavailable/busy TAP adapter produces a boot error;
-the app does not silently fall back to NAT. The native CLI accepts `--tap {GUID}`;
+the app does not silently fall back to NAT. If Windows reports access denied,
+check the dedicated TAP adapter’s Advanced property **Non-Admin Access** and
+set it to **Allowed** during administrator setup. The native CLI accepts `--tap {GUID}`;
 this option cannot be combined with NAT `--forward` rules.
 
 The TAP integration check uses a real Windows driver and a dedicated isolated

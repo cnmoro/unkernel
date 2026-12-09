@@ -315,6 +315,13 @@ u32 w2c_wasi__snapshot__preview1_poll_oneoff(struct w2c_wasi__snapshot__preview1
     }
     for (;;) {
         check_stop(); poll_network(); uint32_t n = 0; int wait_ms = 20;
+#ifdef _WIN32
+        /* The UI socket is polled, not part of the kernel's atomic-wait wake
+           set. Sleeping for a full idle tick delays incoming input and vsock
+           credit acknowledgments. Bound that delay in interactive sessions;
+           timeBeginPeriod in platform.c makes this a real millisecond wait. */
+        if (bridge_ready()) wait_ms = 1;
+#endif
         for (uint32_t i = 0; i < count; i++) {
             uint64_t p = (uint64_t)in + i * 48ULL;
             uint8_t tag = *(uint8_t *)mem(p + 8, 1); int ready = 0, error = 0;

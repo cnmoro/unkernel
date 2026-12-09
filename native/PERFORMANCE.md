@@ -8,18 +8,29 @@ at every resolution. Do not treat the older synthetic check as proof that this
 report is fixed.
 
 `native/desktop/interaction.cjs` drags a real GTK window managed by xfwm4 and
-checks the exposed pixels against the pre-window background. On 2026-12-09,
+checks composited screenshots against the pre-window background. It does not
+read back the VNC canvas: frequent `getImageData` calls can cause Chromium to
+switch that canvas to software rendering and mask a GPU-path issue. On 2026-12-09,
 four-CPU, 8 GiB runs on the Linux development machine cleared the sampled region
 24 ms after release; the previously delivered Windows runtime under Wine cleared
 it in 36 ms. Wine is not the user's Windows GPU/driver environment. These runs
-did not reproduce the reported multi-second delay.
+did not reproduce the reported multi-second delay. Those early samples used
+canvas readback; the screenshot-based check includes capture/decode overhead and
+measured 218 ms on a subsequent Linux run. Its regression limit is 1,500 ms.
+The user also reproduced the problem without persistent storage and with
+Chromium GPU acceleration disabled.
 
 The app offers outline dragging/resizing to avoid repainting the full window on
 every mouse move. The interaction test checks that outline mode keeps the real
 window in place until release, then verifies its final position and exposed
 pixels. Windows scheduling uses a scoped 1 ms timer request and monotonic
-high-resolution wait deadlines. `native/tests/timer-resolution.c` measures the
+high-resolution wait deadlines. Interactive Windows sessions poll the UI
+channel at most every millisecond while idle; incoming vsock packets are not
+part of the kernel atomic-wait wake set. `native/tests/timer-resolution.c` measures the
 default versus active-VM delay instead of assuming Windows timer behavior.
+On a Windows Server 2025 CI runner on 2026-12-09, 100 requested 1 ms waits
+averaged 9.933 ms before initialization and 1.999 ms with the VM timer request.
+This measures wake timing, not overall application speed.
 Diagnostics exports include Chromium GPU feature status and basic GPU details.
 
 The same interaction test checks immediate host-to-guest Unicode paste,

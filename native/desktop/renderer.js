@@ -11,6 +11,7 @@ const terminal = new Terminal({fontSize: 14, theme: {background: '#101318'}, cur
 const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open($('terminal'));
 let rfb, running = false, guest = 'debian';
 const heldKeys = new Set();
+const macKeyboard = /Mac/.test(navigator.platform);
 async function refreshAdapters() {
     const selected = $('tap').value || localStorage.getItem('tapAdapter');
     const adapters = await api.tapAdapters();
@@ -39,7 +40,7 @@ api.on('desktop-clipboard-shortcut', ({key, shift, text}) => {
     if (typeof text === 'string') rfb.clipboardPasteFrom(text);
     // Preserve physical modifiers, including a Control/Command release that
     // arrived while the main process forwarded the shortcut.
-    const modifiers = [[0xffe3, 'ControlLeft'], [0xffe1, 'ShiftLeft'], [0xffe2, 'ShiftRight'], [0xffeb, 'MetaLeft'], [0xffec, 'MetaRight']];
+    const modifiers = [[0xffe3, 'ControlLeft'], [0xffe1, 'ShiftLeft'], [0xffe2, 'ShiftRight'], [macKeyboard ? 0xffe9 : 0xffeb, 'MetaLeft'], [macKeyboard ? 0xffeb : 0xffec, 'MetaRight']];
     for (const [sym, code] of modifiers) rfb.sendKey(sym, code, code === 'ControlLeft' || (code === 'ShiftLeft' && shift));
     rfb.sendKey(key.charCodeAt(0), 'Key' + key.toUpperCase());
     for (const [sym, code] of modifiers) rfb.sendKey(sym, code, heldKeys.has(code));

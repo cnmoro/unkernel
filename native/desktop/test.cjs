@@ -60,7 +60,7 @@ const os = require('node:os');
                 catch (error) {if (Date.now() > end) throw error; await new Promise(r => setTimeout(r, 200));}
             }
             await page.screenshot({path: path.join(screenshots, `terminal-${reboot ? 'reboot' : 'first'}.png`)});
-            await page.locator('summary').click();
+            await page.getByText('Boot log and diagnostics', {exact: true}).click();
             await page.locator('#diagnostics').click();
             await page.waitForFunction(() => document.querySelector('#status').textContent === 'Diagnostics exported');
             const diagnostics = JSON.parse(await fs.readFile(path.join(folder, 'diagnostics.json'), 'utf8'));

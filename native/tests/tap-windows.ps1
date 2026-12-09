@@ -17,7 +17,15 @@ try {
     $adapters = @(Get-CimInstance Win32_NetworkAdapter | Where-Object { $_.ServiceName -eq 'tap0901' -and $_.GUID -notin $before })
     if ($adapters.Count -ne 1) { throw "Expected one newly installed TAP adapter, found $($adapters.Count)" }
     $adapter = $adapters[0]
-    New-NetIPAddress -InterfaceIndex $adapter.InterfaceIndex -IPAddress 192.0.2.1 -PrefixLength 24 -AddressFamily IPv4 | Out-Null
+    # Keep only this isolated test NIC connected while assigning its static
+    # host address. Never modify a physical adapter or its DHCP/default route.
+    Set-NetAdapterAdvancedProperty -Name $adapter.NetConnectionID -RegistryKeyword MediaStatus -RegistryValue '1'
+    Set-NetIPInterface -InterfaceIndex $adapter.InterfaceIndex -AddressFamily IPv4 -Dhcp Disabled -PolicyStore ActiveStore
+    New-NetIPAddress -InterfaceIndex $adapter.InterfaceIndex -IPAddress 192.0.2.1 -PrefixLength 24 -AddressFamily IPv4 -PolicyStore ActiveStore | Out-Null
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        if (Get-NetIPAddress -InterfaceIndex $adapter.InterfaceIndex -AddressFamily IPv4 | Where-Object { $_.IPAddress -eq '192.0.2.1' -and $_.AddressState -eq 'Preferred' }) { break }
+        Start-Sleep -Milliseconds 500
+    }
     New-NetFirewallRule -Name 'Unkernel-CI-TAP' -Direction Inbound -Action Allow -Protocol TCP -InterfaceAlias $adapter.NetConnectionID -LocalAddress 192.0.2.1 -RemoteAddress 192.0.2.2 | Out-Null
     $env:NATIVE_TAP = $adapter.GUID
     node native/tests/tap.ts

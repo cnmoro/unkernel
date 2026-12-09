@@ -20,6 +20,7 @@ permissions:
   actions: read
 jobs:
   compare:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -34,6 +35,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Wait for candidate artifact
+        id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: ${{ inputs.candidate_run || '48307890873' }}
@@ -41,8 +43,8 @@ jobs:
         run: |
           [[ "$CANDIDATE" =~ ^[0-9]+$ && "$BASELINE" =~ ^[0-9]+$ ]]
           for attempt in $(seq 1 80); do
-            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE/artifacts" --jq '[.artifacts[]|select(.name=="native-win32-x64-application" and .expired==false)]|length')
-            if [ "$count" = 1 ]; then exit 0; fi
+            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE/artifacts" --jq '[.artifacts[]|select((.name=="native-win32-x64-application" or .name=="native-win32-x64-application-unverified") and .expired==false)]|first.name // ""')
+            if [ -n "$artifact" ]; then echo "artifact=$artifact" >> "$GITHUB_OUTPUT"; echo "Benchmark input: $artifact (not redistributed)"; exit 0; fi
             if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE" --jq .status)" = completed ]; then echo 'Candidate did not produce a tested Windows artifact'; exit 1; fi
             sleep 15
           done
@@ -55,7 +57,7 @@ jobs:
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: native-win32-x64-application
+          name: ${{ steps.candidate.outputs.artifact }}
           path: candidate
           run-id: ${{ inputs.candidate_run || '48307890873' }}
           github-token: ${{ github.token }}

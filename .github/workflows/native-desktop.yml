@@ -252,15 +252,6 @@ jobs:
           node native/tests/resume.ts > resume.log 2>&1
           node native/tests/discard.ts > discard.log 2>&1
           NATIVE_TEST_MEMORY=2048 node native/tests/zram.ts > zram.log 2>&1
-      - name: Windows timer resolution and isolated TAP driver
-        if: matrix.platform == 'win32'
-        run: |
-          zig cc -target x86_64-windows-gnu -O2 -I native native/tests/timer-resolution.c native/platform.c -lbcrypt -lwinmm -o timer-resolution.exe
-          ./timer-resolution.exe > timer-resolution.log
-          export NATIVE_EXE="$(cygpath -m "$PWD/native-build/unkernel-native.exe")"
-          export NATIVE_INITRD="$(cygpath -m "$PWD/native-input/assets/base.cpio")"
-          export NATIVE_DISTRO="$(cygpath -m "$PWD/native-input/assets/debian.erofs")"
-          pwsh -NoProfile -File native/tests/tap-windows.ps1 > tap.log 2>&1
       - name: Windows installer ownership test
         if: matrix.platform == 'win32'
         run: |
@@ -299,13 +290,26 @@ jobs:
             NATIVE_CPUS=4 INTERACTION_SETTLE_MS=30000 node native/desktop/interaction.cjs > desktop-interaction.log 2>&1
             NATIVE_CPUS=4 INTERACTION_SETTLE_MS=30000 INTERACTION_OUTLINES=1 node native/desktop/interaction.cjs > desktop-outlines.log 2>&1
           fi
-      - name: Archive tested desktop application
+      - name: Windows timer resolution and isolated TAP driver
+        if: ${{ !cancelled() && matrix.platform == 'win32' }}
         run: |
+          zig cc -target x86_64-windows-gnu -O2 -I native native/tests/timer-resolution.c native/platform.c -lbcrypt -lwinmm -o timer-resolution.exe
+          ./timer-resolution.exe > timer-resolution.log
+          export NATIVE_EXE="$(cygpath -m "$PWD/native-build/unkernel-native.exe")"
+          export NATIVE_INITRD="$(cygpath -m "$PWD/native-input/assets/base.cpio")"
+          export NATIVE_DISTRO="$(cygpath -m "$PWD/native-input/assets/debian.erofs")"
+          pwsh -NoProfile -File native/tests/tap-windows.ps1 > tap.log 2>&1
+      - name: Archive desktop application (failed tests remain explicitly unverified)
+        if: always()
+        run: |
+          test -d 'native-packages/Unkernel Desktop-${{ matrix.platform }}-${{ matrix.arch }}' || exit 0
           tar -czf 'native-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz' -C native-packages 'Unkernel Desktop-${{ matrix.platform }}-${{ matrix.arch }}'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
         with:
-          name: native-${{ matrix.platform }}-${{ matrix.arch }}-application
+          name: native-${{ matrix.platform }}-${{ matrix.arch }}-${{ job.status == 'success' && 'application' || 'application-unverified' }}
           path: native-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz
+          if-no-files-found: ignore
           compression-level: 0
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
