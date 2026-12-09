@@ -116,7 +116,15 @@ could not display the authorization dialog. The installed launch daemon runs
 as root; QEMU was verified to remain under the normal user account.
 
 The guest received its own router DHCP address. Host-to-guest and guest-to-host
-1 MiB transfers passed SHA-256 checks, alongside HTTPS, shared folders and VNC.
+1 MiB transfers passed SHA-256 checks, alongside shared folders and VNC.
+The original HTTPS check was not bound to the LAN interface and therefore did
+not prove bridge internet connectivity: the management NIC could supply IPv6
+connectivity. A subsequent check on the user's session found LAN IPv4 internet
+unreachable despite DHCP and Mac/guest connectivity. The test now requires
+IPv4 HTTPS explicitly bound to the LAN NIC. Outbound bridged connectivity on
+this Wi-Fi network remains unresolved; do not treat the earlier result as a
+successful end-to-end bridge internet test. A temporary preferred NAT route
+restored internet access in the live session without removing its LAN address.
 The same persistent disk subsequently booted successfully in NAT mode. The GUI
 test selected the bridge and passed two boots with a stable MAC/address, native
 full screen, resize, folder sharing, persistence, zram changes and disk growth.

@@ -41,6 +41,10 @@ try {
             assert.notEqual(lease.ip, '10.0.2.15');
             console.log('MAC_LAN_DHCP_PASS', JSON.stringify({interface: iface, guestInterface: lease.name, address: lease.ip, mac}));
             await check('networkctl', ['renew', lease.name]);
+            // The management NIC also has IPv6 internet access. An unbound
+            // curl can succeed through NAT while the LAN IPv4 path is broken.
+            assert.match(await check('curl', ['-4', '--interface', lease.name, '-fsS', '--connect-timeout', '10', '--max-time', '30', 'https://example.com']), /Example Domain/);
+            console.log('MAC_LAN_BOUND_IPV4_INTERNET_PASS');
             const payload = Buffer.alloc(1024 * 1024, 0x5a), digest = createHash('sha256').update(payload).digest('hex');
             const script = `from http.server import BaseHTTPRequestHandler, HTTPServer\nimport hashlib,sys\nclass Probe(BaseHTTPRequestHandler):\n def do_GET(self):\n  self.send_response(200);self.end_headers();self.wfile.write(b'Z'*(1024*1024))\n def do_PUT(self):\n  data=self.rfile.read(int(self.headers['Content-Length']));self.send_response(200);self.end_headers();self.wfile.write(hashlib.sha256(data).hexdigest().encode())\nHTTPServer((sys.argv[1],18765),Probe).serve_forever()\n`;
             const write = await vm.exec('/bin/sh', ['-c', 'cat > /tmp/unkernel-lan-test.py'], {user: 'root', input: script}); assert.equal(write.exitCode, 0);
