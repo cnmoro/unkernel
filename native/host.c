@@ -7,6 +7,9 @@
 #include "wasm-rt-exceptions.h"
 #include "platform.h"
 #include "bridge.h"
+#ifdef KW_NATIVE_ANDROID
+#include "guest-device.h"
+#endif
 #ifdef KW_NATIVE_JIT
 #include "jit.h"
 static int use_jit;
@@ -70,6 +73,21 @@ static uint32_t pending_irqs(void) {
     return get32(kernel.w2c_wasm_host_irqs);
 #endif
 }
+#ifdef KW_NATIVE_ANDROID
+void *native_guest_range(uint64_t offset, uint64_t size) {
+    return offset <= env.memory.size && size <= env.memory.size - offset ? (void *)(env.memory.data + offset) : NULL;
+}
+void native_device_lock(void) {device_lock();}
+void native_device_unlock(void) {device_unlock();}
+void native_device_irq(uint32_t mask) {
+    if (!kernel.w2c_wasm_host_irqs) return;
+#ifdef KW_NATIVE_SMP
+    atomic_fetch_or((_Atomic uint32_t *)mem(kernel.w2c_wasm_host_irqs, 4), mask);
+#else
+    put32(kernel.w2c_wasm_host_irqs, get32(kernel.w2c_wasm_host_irqs) | mask);
+#endif
+}
+#endif
 #define now_ns native_clock
 static void check_stop(void) {
     if (interrupted) exit(128 + interrupted);
@@ -81,6 +99,10 @@ static void poll_network(void) {
 #endif
     device_lock();
     int bridge_event = bridge_poll();
+#ifdef KW_NATIVE_ANDROID
+    native_gpu_poll();
+    if (bridge_input_count()) native_device_irq(1u << 5);
+#endif
     if (bridge_event < 0) {device_unlock(); fatal("desktop bridge disconnected; guest was stopped without a clean shutdown");}
 #ifdef KW_NATIVE_SMP
     if (bridge_event > 0 && kernel.w2c_wasm_host_irqs) atomic_fetch_or((_Atomic uint32_t *)mem(kernel.w2c_wasm_host_irqs, 4), 1u << 6);
@@ -380,8 +402,16 @@ static u32 block_submit(u64 req) {
 u64 w2c_unkernel_wasm_driver_fb_init(struct w2c_unkernel *h) { return (uint64_t)-19; }
 u32 w2c_unkernel_wasm_driver_fb_mode(struct w2c_unkernel *h) { return 0; }
 u32 w2c_unkernel_wasm_driver_fb_attach(struct w2c_unkernel *h, u64 p, u32 w, u32 ht, u32 stride, u32 format) { return 0; }
+#ifdef KW_NATIVE_ANDROID
+u64 w2c_unkernel_wasm_driver_input_init(struct w2c_unkernel *h) { return bridge_ready() ? 0 : (uint64_t)-19; }
+u64 w2c_unkernel_wasm_driver_input_read(struct w2c_unkernel *h, u64 p, u64 n) {
+    if (n > 4096) n = 4096;
+    device_lock(); uint32_t read = bridge_input_read(mem(p, n * 12), n); device_unlock(); return read;
+}
+#else
 u64 w2c_unkernel_wasm_driver_input_init(struct w2c_unkernel *h) { return (uint64_t)-19; }
 u64 w2c_unkernel_wasm_driver_input_read(struct w2c_unkernel *h, u64 p, u64 n) { return 0; }
+#endif
 void w2c_unkernel_wasm_driver_input_state(struct w2c_unkernel *h, u32 state) {}
 u32 w2c_unkernel_wasm_driver_block_submit(struct w2c_unkernel *h, u64 req) {
     device_lock(); u32 result = block_submit(req); device_unlock(); return result;
@@ -447,7 +477,7 @@ static int native_main(int argc, char **argv) {
         return 0;
     }
 #ifdef KW_NATIVE_ANDROID
-    fprintf(stderr, "native: Android kernel ABI validation only; graphics/input/audio are unavailable\n");
+    fprintf(stderr, "native: Android experimental software graphics; audio is unavailable\n");
 #endif
     uint64_t mib = 512, seconds = 0, grow_gib = 0; const char *initrd_path = NULL, *grow_path = NULL, *sparse_path = NULL;
     atexit(cleanup);

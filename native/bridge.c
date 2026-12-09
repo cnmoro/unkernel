@@ -31,6 +31,9 @@ static struct message *tx_first, *tx_last, *rx_first, *rx_last;
 static size_t tx_bytes, rx_bytes;
 static uint8_t input[FRAME_MAX + 4];
 static size_t have;
+#define INPUT_COUNT 4096
+static uint8_t events[INPUT_COUNT][12];
+static uint32_t event_head, event_count;
 static void append(struct message **first, struct message **last, struct message *m) {
     m->next = NULL; m->offset = 0; if (*last) (*last)->next = m; else *first = m; *last = m;
 }
@@ -71,6 +74,23 @@ int bridge_send(const void *header, const void *data, uint32_t len) {
     memcpy(packet + 1, header, 44); memcpy(packet + 45, data, len);
     return queue(packet, len + 45, 1);
 }
+int bridge_frame(const uint8_t *rgba, uint32_t width, uint32_t height, uint32_t sequence) {
+    if (!bridge_ready()) return -19;
+    if (!width || !height || width > 1280 || height > 1280) return -22;
+    uint32_t stride = width * 4, rows_per_packet = 65536 / stride;
+    size_t packets = (height + rows_per_packet - 1) / rows_per_packet;
+    if (tx_bytes + (size_t)stride * height + packets * 25 > LIMIT) return -11;
+    uint8_t packet[FRAME_MAX]; packet[0] = 3;
+    memcpy(packet + 1, &sequence, 4); memcpy(packet + 5, &width, 4); memcpy(packet + 9, &height, 4);
+    for (uint32_t y = 0; y < height;) {
+        uint32_t rows = height - y; if (rows > rows_per_packet) rows = rows_per_packet;
+        memcpy(packet + 13, &y, 4); memcpy(packet + 17, &rows, 4);
+        memcpy(packet + 21, rgba + (size_t)y * stride, rows * stride);
+        int result = queue(packet, 21 + rows * stride, 1); if (result) return result;
+        y += rows;
+    }
+    return 0;
+}
 int bridge_poll(void) {
     if (!bridge_ready()) return 0;
     int changed = 0;
@@ -84,13 +104,25 @@ int bridge_poll(void) {
     }
     while (rx_bytes < LIMIT) {
         size_t need = 4;
-        if (have >= 4) { uint32_t len; memcpy(&len, input, 4); if (len < 45 || len > FRAME_MAX) return -1; need += len; }
+        if (have >= 4) { uint32_t len; memcpy(&len, input, 4); if (len < 1 || len > FRAME_MAX) return -1; need += len; }
         int n = recv(fd, (char *)input + have, need - have, 0);
         if (n < 0 && would_block()) break;
         if (n <= 0) return -1;
         have += n;
         if (have == need && have > 4) {
-            if (input[4] != 2) return -1;
+            if (input[4] == 4) {
+                uint32_t bytes = have - 5;
+                if (!bytes || bytes % 12 || bytes / 12 > INPUT_COUNT - event_count) return -1;
+                for (uint32_t i = 0; i < bytes; i += 12) {
+                    const uint8_t *p = input + 5 + i;
+                    uint16_t device, type, code, reserved;
+                    memcpy(&device, p, 2); memcpy(&type, p + 2, 2); memcpy(&code, p + 4, 2); memcpy(&reserved, p + 6, 2);
+                    if (device > 2 || type > 3 || code > 767 || reserved) return -1;
+                    memcpy(events[(event_head + event_count++) % INPUT_COUNT], p, 12);
+                }
+                have = 0; changed = 1; continue;
+            }
+            if (input[4] != 2 || have < 49) return -1;
             uint32_t size = have - 5, payload; memcpy(&payload, input + 5 + 24, 4);
             if (payload != size - 44) return -1;
             struct message *m = malloc(sizeof(*m) + size); if (!m) return -1;
@@ -99,6 +131,12 @@ int bridge_poll(void) {
         }
     }
     return changed;
+}
+uint32_t bridge_input_count(void) {return event_count;}
+uint32_t bridge_input_read(void *out, uint32_t max) {
+    uint32_t n = max < event_count ? max : event_count;
+    for (uint32_t i = 0; i < n; i++) memcpy((uint8_t *)out + i * 12, events[(event_head + i) % INPUT_COUNT], 12);
+    event_head = (event_head + n) % INPUT_COUNT; event_count -= n; return n;
 }
 uint32_t bridge_rx_size(void) { return rx_first ? rx_first->size : 0; }
 uint32_t bridge_receive(void *out, uint32_t max) {
@@ -113,5 +151,5 @@ void bridge_close(void) {
     if (fd != INVALID_SOCKET) { close_socket(fd); fd = INVALID_SOCKET; }
     while (tx_first) { struct message *p = tx_first; tx_first = p->next; free(p); }
     while (rx_first) { struct message *p = rx_first; rx_first = p->next; free(p); }
-    tx_last = rx_last = NULL; tx_bytes = rx_bytes = have = 0;
+    tx_last = rx_last = NULL; tx_bytes = rx_bytes = have = 0; event_head = event_count = 0;
 }

@@ -13,6 +13,7 @@ import { FsError, type Fs } from '../js/core/fs.ts';
 
 export interface NativeOptions {
     executable: string;
+    guest?: 'debian' | 'android';
     initrd: string;
     distro?: string;
     data?: string;
@@ -21,6 +22,7 @@ export interface NativeOptions {
     zramMiB?: number;
     jit?: boolean;
     timeout?: number;
+    onFrame?: (frame: {width: number; height: number; rgba: Uint8Array}) => void;
     onConsole?: (data: string) => void;
     onLog?: (data: string) => void;
 }
@@ -33,6 +35,7 @@ export class NativeMachine {
     #files?: P9Server;
     #mountCount = 0;
     #ended = false;
+    #guest: 'debian' | 'android' = 'debian';
     #server = createServer();
 
     private constructor() {
@@ -48,10 +51,12 @@ export class NativeMachine {
         if (options.zramMiB !== undefined && (!Number.isInteger(options.zramMiB) || options.zramMiB < 0 || options.zramMiB > Math.min(262144, options.memoryMiB ?? 2048)))
             throw new Error('Compressed swap capacity must be between 0 and guest RAM in MiB');
         const vm = new NativeMachine();
+        vm.#guest = options.guest ?? 'debian';
         const token = randomBytes(32).toString('hex');
         vm.#server.on('connection', socket => {
             let authenticated = false;
             let pending: Buffer = Buffer.alloc(0);
+            let frame: {id: number; width: number; height: number; row: number; rgba: Uint8Array} | undefined;
             const timer = setTimeout(() => socket.destroy(), 5000);
             socket.on('error', error => options.onLog?.(error.message));
             socket.on('data', data => {
@@ -71,6 +76,16 @@ export class NativeMachine {
                     pending = pending.subarray(length + 4);
                     if (msg[0] === 1 && length === 9) vm.vsock.deviceReady(msg.readUInt32LE(1), msg.readUInt32LE(5));
                     else if (msg[0] === 2 && length >= 45 && msg.readUInt32LE(25) === length - 45) vm.vsock.receive(new Uint8Array(msg.subarray(1)));
+                    else if (msg[0] === 3 && length >= 21) {
+                        const id = msg.readUInt32LE(1), width = msg.readUInt32LE(5), height = msg.readUInt32LE(9), row = msg.readUInt32LE(13), rows = msg.readUInt32LE(17);
+                        if (!width || !height || width > 1280 || height > 1280 || !rows || row >= height || rows > height - row || length !== 21 + rows * width * 4) {socket.destroy(); return;}
+                        if (options.onFrame) {
+                            if (row === 0) frame = {id, width, height, row: 0, rgba: new Uint8Array(width * height * 4)};
+                            if (!frame || frame.id !== id || frame.row !== row || frame.width !== width || frame.height !== height) {frame = undefined; continue;}
+                            frame.rgba.set(msg.subarray(21), row * width * 4); frame.row += rows;
+                            if (frame.row === height) {try {options.onFrame(frame);} catch (e) {options.onLog?.(String(e));} frame = undefined;}
+                        }
+                    }
                     else { socket.destroy(); return; }
                 }
             });
@@ -80,7 +95,10 @@ export class NativeMachine {
         await once(vm.#server, 'listening');
         const address = vm.#server.address();
         if (!address || typeof address === 'string') throw new Error('Missing native bridge address');
-        const args = ['--initrd', options.initrd, '--memory', String(options.memoryMiB ?? 2048), '--append', `console=hvc0 kw.growdata=1 kw.zram=${options.zramMiB ?? 'auto'}`, '--bridge', String(address.port)];
+        const cmdline = vm.#guest === 'android'
+            ? 'console=hvc0 rdinit=/init printk.devkmsg=on kwinput.touch=1 kw.growdata=1 -- androidboot.hardware=virtio androidboot.selinux=permissive androidboot.verifiedbootstate=orange androidboot.lcd_density=160 androidboot.hwui_renderer=skiagl androidboot.nobootanim=1'
+            : `console=hvc0 kw.growdata=1 kw.zram=${options.zramMiB ?? 'auto'}`;
+        const args = ['--initrd', options.initrd, '--memory', String(options.memoryMiB ?? 2048), '--append', cmdline, '--bridge', String(address.port)];
         if (options.cpus !== undefined) args.push('--cpus', String(options.cpus));
         if (options.jit === true) args.push('--jit');
         if (options.jit === false) args.push('--no-jit');
@@ -106,12 +124,24 @@ export class NativeMachine {
         const end = Date.now() + timeout;
         while (Date.now() < end && !this.#ended) {
             if (this.#socket) {
-                try { const result = await this.exec('/bin/true', [], {timeout: 1000}); if (result.exitCode === 0) return; }
+                try { const result = await this.exec(this.#guest === 'android' ? '/system/bin/true' : '/bin/true', [], {timeout: 1000}); if (result.exitCode === 0) return; }
                 catch { /* kwtty is started by guest init */ }
             }
             await new Promise(resolve => setTimeout(resolve, 250));
         }
         throw new Error('Native guest did not become ready; inspect its boot log');
+    }
+
+    input(events: {device: number; type: number; code: number; value: number}[]) {
+        if (this.#guest !== 'android' || !this.#socket || this.#socket.destroyed) throw new Error('Android input is unavailable');
+        if (!events.length || events.length > 256 || this.#socket.writableLength > 1024 * 1024) throw new Error('Input queue limit exceeded');
+        const packet = Buffer.alloc(5 + events.length * 12); packet.writeUInt32LE(packet.length - 4); packet[4] = 4;
+        for (let i = 0; i < events.length; i++) {
+            const e = events[i]!;
+            if (![e.device, e.type, e.code, e.value].every(Number.isInteger) || e.device < 0 || e.device > 2 || e.type < 0 || e.type > 3 || e.code < 0 || e.code > 767 || e.value < -2147483648 || e.value > 2147483647) throw new Error('Invalid input event');
+            packet.writeUInt16LE(e.device, 5 + i * 12); packet.writeUInt16LE(e.type, 7 + i * 12); packet.writeUInt16LE(e.code, 9 + i * 12); packet.writeInt32LE(e.value, 13 + i * 12);
+        }
+        this.#socket.write(packet);
     }
 
     exec(file: string, args: string[] = [], options: ExecOptions = {}) {
@@ -156,14 +186,16 @@ export class NativeMachine {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const shutdown = async () => {
             try {
-                const result = await this.exec('/sbin/shutdown', ['-h', 'now'], {user: 'root'});
+                const result = this.#guest === 'android'
+                    ? await this.exec('/system/bin/setprop', ['sys.powerctl', 'shutdown'], {user: 'root'})
+                    : await this.exec('/sbin/shutdown', ['-h', 'now'], {user: 'root'});
                 if (result.exitCode !== 0) throw new Error(result.stderr || 'Guest shutdown failed');
             } catch (error) { if (!this.#ended) throw error; }
             return this.exited;
         };
         try {
             return await Promise.race([shutdown(), new Promise<never>((_, reject) => {
-                timer = setTimeout(() => reject(new Error('Debian did not finish shutting down within 120 seconds; inspect its terminal and retry.')), 120000);
+                timer = setTimeout(() => reject(new Error('The guest did not finish shutting down within 120 seconds; inspect its terminal and retry.')), 120000);
                 timer.unref();
             })]);
         } finally {clearTimeout(timer);}

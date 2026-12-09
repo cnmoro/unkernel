@@ -16,8 +16,8 @@ the machine's physical RAM minus 2 GiB. A 32 GiB guest has been tested with a
 17 GiB allocation, including physical pages above 16 GiB, in the UP interpreter
 and two-CPU JIT. The Windows UP JIT also passed this allocation test under
 Wine. Larger configurations are not yet validated.
- The separate Android kernel ABI has a headless validation build; Android
-graphics, input and audio are not yet available in the native window.
+The separate Android kernel ABI has experimental 2D graphics and input transport;
+Android is not yet available in the native window.
 
 ## Build the runtime
 
@@ -95,8 +95,12 @@ vendor/build/native/host-android/unkernel-native-android \
   --append 'console=hvc0 rdinit=/usr/bin/kwtest' --timeout 180
 ```
 
-This currently validates the kernel and ARM64 CPU only. Its unavailable devices
-are explicitly reported as absent, including virtio graphics, camera and audio.
+The experimental virtio-gpu 2D backend advertises no host 3D acceleration.
+It transports RGBA frames over the authenticated local connection and accepts
+keyboard/tablet events. Queue bounds and pixel transfers pass sanitizer tests;
+framing, input order and queue limits pass loopback tests. A real Android image
+reaches SurfaceFlinger and produces a blank frame; full launcher boot is still
+under investigation. Camera and audio are explicitly unavailable.
 The Linux UP interpreter and JIT passed Android's kernel suite; the JIT also
 wrote and verified 5 GiB in an 8 GiB guest, including pages above 4 GiB. This is
 not an Android launcher/GUI boot and must not be described as a completed native
@@ -354,7 +358,7 @@ configured size in `free` is not considered sufficient validation.
 | 7. Native JIT | UP and SMP implemented; Linux 2/4-CPU and Windows/Wine 2-CPU kernel tests pass; 5 GiB allocation verified with shared JIT memory; tuning in progress |
 | 8. Desktop window | Terminal/graphical session, resize, sharing, reboot and 8→12 GiB growth pass on Linux |
 | 9. Windows/macOS delivery | Windows cross-build/Wine tested; real Windows/Mac validation pending |
-| 10. Native Android | Separate kernel ABI and UP CPU/JIT tests pass, including 5 GiB allocation; graphics/input/audio and Android user-session integration pending |
+| 10. Native Android | Separate kernel ABI and UP CPU/JIT tests pass, including 5 GiB allocation; experimental 2D GPU and input transport implemented, full Android session/UI/audio pending |
 
 Measurements above are development checks from December 2026. Wine tests cover
 the Windows native executable; they do not establish that the Windows Electron

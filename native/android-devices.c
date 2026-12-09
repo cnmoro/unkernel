@@ -1,19 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 cnmoro
- * Android-kernel imports absent from the Debian ABI. Optional devices are
+ * Android-kernel imports absent from the Debian ABI. Optional peripherals are
  * explicitly unavailable until their native backends are implemented. This
- * permits kernel/CPU validation; it does not provide an Android desktop. */
+ * permits kernel/CPU validation; graphics are implemented separately in virtio-gpu.c. */
 #include "kernel.h"
-
-u32 w2c_unkernel_wasm_driver_virtio_init(struct w2c_unkernel *h, u32 dev) {return 0;}
-u64 w2c_unkernel_wasm_driver_virtio_features(struct w2c_unkernel *h, u32 dev) {return 0;}
-u32 w2c_unkernel_wasm_driver_virtio_set_features(struct w2c_unkernel *h, u32 dev, u64 features) {return (u32)-19;}
-void w2c_unkernel_wasm_driver_virtio_config(struct w2c_unkernel *h, u32 dev, u32 offset, u64 buffer, u32 size, u32 write) {}
-void w2c_unkernel_wasm_driver_virtio_status(struct w2c_unkernel *h, u32 dev, u32 status) {}
-u32 w2c_unkernel_wasm_driver_virtio_queue_max(struct w2c_unkernel *h, u32 dev, u32 queue) {return 0;}
-u32 w2c_unkernel_wasm_driver_virtio_queue_set(struct w2c_unkernel *h, u32 dev, u32 queue, u32 count, u64 desc, u64 avail, u64 used) {return (u32)-19;}
-u32 w2c_unkernel_wasm_driver_virtio_interrupt(struct w2c_unkernel *h, u32 dev) {return 0;}
-void w2c_unkernel_wasm_driver_virtio_notify(struct w2c_unkernel *h, u32 dev, u32 queue) {}
 
 u32 w2c_unkernel_wasm_driver_serial_init(struct w2c_unkernel *h) {return 0;}
 void w2c_unkernel_wasm_driver_serial_set_signals(struct w2c_unkernel *h, u32 port, u32 signals) {}
