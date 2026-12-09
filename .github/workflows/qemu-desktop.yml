@@ -58,7 +58,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.target == 'windows' && '[{"os":"windows-2025","platform":"win32","arch":"x64","guest":"amd64"}]' || inputs.target == 'macos' && '[{"os":"macos-15","platform":"darwin","arch":"arm64","guest":"arm64"}]' || '[{"os":"windows-2025","platform":"win32","arch":"x64","guest":"amd64"},{"os":"macos-15","platform":"darwin","arch":"arm64","guest":"arm64"}]') }}
+        include: ${{ fromJSON(inputs.target == 'windows' && '[{"os":"windows-2025","platform":"win32","arch":"x64","guest":"amd64"}]' || inputs.target == 'macos' && '[{"os":"macos-26","platform":"darwin","arch":"arm64","guest":"arm64"}]' || '[{"os":"windows-2025","platform":"win32","arch":"x64","guest":"amd64"},{"os":"macos-26","platform":"darwin","arch":"arm64","guest":"arm64"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     defaults:
@@ -149,6 +149,9 @@ jobs:
           cp -R 'qemu-packages/Unkernel Desktop-darwin-arm64/Unkernel Desktop.app' dmg/
           ln -s /Applications dmg/Applications
           hdiutil create -volname 'Unkernel Debian' -srcfolder dmg -ov -format UDZO Unkernel-Debian-QEMU-macOS-arm64.dmg
+      - name: Install DMG and launch normally without debugger
+        if: matrix.platform == 'darwin'
+        run: python3 native/qemu/tests/macos-launch.py Unkernel-Debian-QEMU-macOS-arm64.dmg > macos-launch.log 2>&1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: qemu-${{ matrix.platform }}-${{ matrix.arch }}-installer
@@ -171,5 +174,6 @@ jobs:
             interaction.log
             tap.log
             installer.log
+            macos-launch.log
             screenshots
           if-no-files-found: ignore
