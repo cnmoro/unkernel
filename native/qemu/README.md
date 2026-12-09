@@ -139,6 +139,7 @@ or newer for these source-level checks. Prebuilt apps bundle their runtime.
 
 ```sh
 node --test native/qemu/tests/config.ts
+node --test native/qemu/tests/macos-network.ts
 node --test test/9p.test.ts
 node node_modules/typescript/bin/tsc -p native/desktop/tsconfig.json --noEmit
 KW_QEMU_RESOURCES=/absolute/path/to/resources node native/qemu/tests/integration.ts
@@ -148,6 +149,14 @@ KW_QEMU_RESOURCES=/absolute/path/to/resources node native/qemu/tests/integration
 hypervisor. Results under that override prove guest functionality, not WHPX/HVF
 availability or hardware-accelerated performance. Real Windows and Apple Silicon
 acceptance must confirm the reported accelerator and full-screen behavior.
+
+On a Mac with the bridge enabled through the application, set
+`KW_MAC_BRIDGE_INTERFACE=en0` (or the chosen physical interface) when running
+`native/qemu/tests/macos-bridge-integration.ts`. It checks router DHCP, host/guest
+file transfers, sharing, desktop connectivity, and switching back to NAT. The
+same variable enables bridge coverage in `native/desktop/test.cjs` and
+`native/desktop/interaction.cjs`; use `QEMU_DESKTOP_TEST=1` and the packaged
+`NATIVE_DESKTOP_EXE` for those UI tests.
 
 The `QEMU desktop` GitHub workflow builds both image architectures, bundles and
 signs the Mac runtime, creates Windows Setup and macOS DMG artifacts, and records

@@ -11,7 +11,7 @@ const os = require('node:os');
     const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'unkernel-desktop-'));
     const screenshots = process.env.NATIVE_SCREENSHOTS ?? folder;
     await fs.mkdir(screenshots, {recursive: true});
-    let app;
+    let app, firstLanMac;
     try {
         for (const reboot of [false, true]) {
             const env = {...process.env};
@@ -25,6 +25,13 @@ const os = require('node:os');
             const page = await app.firstWindow(); page.setDefaultTimeout(30000);
             const errors = []; page.on('pageerror', error => errors.push(error.message));
             await page.waitForFunction(() => !document.querySelector('#boot').disabled);
+            if (process.env.KW_MAC_BRIDGE_INTERFACE) {
+                assert.equal(await page.locator('#network option[value=tap]').isDisabled(), false);
+                await page.locator('#network').selectOption('tap');
+                await page.waitForFunction(iface => !!document.querySelector(`#tap option[value="${iface}"]`), process.env.KW_MAC_BRIDGE_INTERFACE);
+                await page.locator('#tap').selectOption(process.env.KW_MAC_BRIDGE_INTERFACE);
+                assert.equal(await page.locator('#mac-bridge-help').isVisible(), true);
+            }
             await page.locator('#storage').click();
             await page.waitForFunction(() => document.querySelector('#storage-name').textContent !== 'Temporary session');
             await page.locator('#memory').fill(String(Math.min(8192, Number(await page.locator('#memory').getAttribute('max')))));
@@ -68,6 +75,20 @@ const os = require('node:os');
             for (;;) {
                 try {assert.match(await fs.readFile(path.join(folder, 'observed.txt'), 'utf8'), /desktop-persistence-ok/); assert.equal(Number(await fs.readFile(path.join(folder, 'zram.txt'), 'utf8')), reboot ? 0 : 1024 ** 3); break;}
                 catch (error) {if (Date.now() > end) throw error; await new Promise(r => setTimeout(r, 200));}
+            }
+            if (process.env.KW_MAC_BRIDGE_INTERFACE) {
+                await page.evaluate(() => window.nativeLinux.write('ip -j address > /mnt/folder1/lan.json\r'));
+                const deadline = Date.now() + 15000;
+                let interfaces;
+                while (!interfaces) {
+                    try {interfaces = JSON.parse(await fs.readFile(path.join(folder, 'lan.json'), 'utf8'));}
+                    catch {assert.ok(Date.now() < deadline, 'Read guest LAN configuration through the shared folder'); await new Promise(r => setTimeout(r, 100));}
+                }
+                const lan = interfaces.find(item => item.flags.includes('BROADCAST') && item.addr_info.some(a => a.family === 'inet' && a.scope === 'global' && a.local !== '10.0.2.15'));
+                assert.ok(lan, 'GUI-selected Mac bridge must acquire its own LAN IPv4 address');
+                if (reboot) assert.equal(lan.address, firstLanMac); else firstLanMac = lan.address;
+                await fs.unlink(path.join(folder, 'lan.json'));
+                console.log('DESKTOP_MAC_LAN_IP_PASS', lan.addr_info.filter(a => a.family === 'inet').map(a => a.local));
             }
             await page.screenshot({path: path.join(screenshots, `terminal-${reboot ? 'reboot' : 'first'}.png`)});
             await page.getByText('Boot log and diagnostics', {exact: true}).click();

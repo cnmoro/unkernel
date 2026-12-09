@@ -27,12 +27,16 @@ try {
             const identity = JSON.parse(await fs.readFile(path.join(root, 'disk/unkernel-qemu-arm64.json'), 'utf8'));
             const mac = lanMac(identity.mac);
             const address = async () => {
-                const devices = JSON.parse(await check('ip', ['-j', '-4', 'address']));
+                const devices = JSON.parse(await check('ip', ['-j', 'address']));
                 const device = devices.find((item: {address: string}) => item.address === mac);
                 return {name: device?.ifname, ip: device?.addr_info.find((item: {scope: string; family: string}) => item.family === 'inet' && item.scope === 'global')?.local};
             };
             let lease = await address();
             for (let attempt = 0; !lease.ip && attempt < 90; attempt++) {await new Promise(resolve => setTimeout(resolve, 500)); lease = await address();}
+            if (!lease.ip) {
+                console.error('LAN_ADDRESS_DIAGNOSTICS', await check('ip', ['-j', 'address']));
+                console.error('LAN_NETWORKD_DIAGNOSTICS', await check('journalctl', ['-u', 'systemd-networkd', '-n', '60', '--no-pager']));
+            }
             assert.ok(lease.ip, 'The physical LAN must supply DHCP to Debian');
             assert.notEqual(lease.ip, '10.0.2.15');
             console.log('MAC_LAN_DHCP_PASS', JSON.stringify({interface: iface, guestInterface: lease.name, address: lease.ip, mac}));

@@ -106,3 +106,31 @@ updates during the 935 ms input sequence (not a general FPS benchmark). The
 interactive-host test explicitly focuses its own window and keeps it windowed
 so native full-screen transitions cannot hide the controls used by automation.
 Native full screen is covered separately by the two-boot desktop test.
+
+## Physical-Mac LAN bridge
+
+On 2026-12-09, the bundled socket_vmnet bridge passed on the same Apple M4 and
+macOS 26.6.2, using its physical Wi-Fi interface. The administrator request was
+issued from the normally launched application; a direct SSH-launched request
+could not display the authorization dialog. The installed launch daemon runs
+as root; QEMU was verified to remain under the normal user account.
+
+The guest received its own router DHCP address. Host-to-guest and guest-to-host
+1 MiB transfers passed SHA-256 checks, alongside HTTPS, shared folders and VNC.
+The same persistent disk subsequently booted successfully in NAT mode. The GUI
+test selected the bridge and passed two boots with a stable MAC/address, native
+full screen, resize, folder sharing, persistence, zram changes and disk growth.
+The full-desktop interaction test also passed bidirectional Unicode clipboard,
+clipboard opt-out and real window dragging: the exposed region repainted in
+71 ms after release, with 36 updates during 985 ms of input. This is a specific
+interaction measurement, not a general FPS benchmark.
+
+Eight configuration/bridge unit tests and twelve SDK network tests passed;
+desktop TypeScript/build checks and the separate two-boot NAT integration passed.
+The service's reboot configuration is installed through launchd; a physical
+host reboot was not performed. DHCP behavior on other access points remains
+dependent on their network policy. This Mac-only addition was built and tested
+locally without consuming GitHub Actions quota.
+
+LAN-enabled DMG SHA-256:
+`1ff7d43fac6650f53cea64e1fd3f5db3f489db0029874e344d13f3b64c4820dc`.

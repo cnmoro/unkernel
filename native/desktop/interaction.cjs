@@ -43,6 +43,11 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
         });
         const errors = []; page.on('pageerror', e => errors.push(e.message));
         await page.waitForFunction(() => !document.querySelector('#boot').disabled);
+        if (process.env.KW_MAC_BRIDGE_INTERFACE) {
+            await page.locator('#network').selectOption('tap');
+            await page.waitForFunction(iface => !!document.querySelector(`#tap option[value="${iface}"]`), process.env.KW_MAC_BRIDGE_INTERFACE);
+            await page.locator('#tap').selectOption(process.env.KW_MAC_BRIDGE_INTERFACE);
+        }
         if (qemu) await page.locator('#start-fullscreen').uncheck();
         await page.locator('#memory').fill(String(Math.min(Number(await page.locator('#memory').getAttribute('max')), Number(process.env.NATIVE_MEMORY_MIB ?? 8192))));
         await page.locator('#cpus').fill(String(Math.min(Number(await page.locator('#cpus').getAttribute('max')), Number(process.env.NATIVE_CPUS ?? 4))));
