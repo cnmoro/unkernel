@@ -61,6 +61,12 @@ def property_values(win, name):
     if data: bind(x, 'XFree', integer, [ptr])(data)
     return result
 
+if os.environ.get('REQUIRE_DESKTOP') == '1':
+    deadline = time.monotonic() + 60
+    while not owner(display, atom(display, b'_NET_DESKTOP_MANAGER_S0', 0)):
+        if time.monotonic() > deadline: raise RuntimeError('XFCE desktop manager did not become ready')
+        time.sleep(.1)
+
 # Compare exposed wallpaper, not a terminal that may repaint asynchronously.
 # Minimize ordinary existing windows before taking the reference screenshot.
 excluded = {atom(display, name, 0) for name in (b'_NET_WM_WINDOW_TYPE_DESKTOP', b'_NET_WM_WINDOW_TYPE_DOCK')}

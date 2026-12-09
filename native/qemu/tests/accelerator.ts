@@ -8,7 +8,7 @@ import {Qmp} from '../../desktop/qemu/qmp.ts';
 const root=process.env.KW_QEMU_RESOURCES!;
 const config: QemuResources=JSON.parse(await fs.readFile(path.join(root,'qemu.json'),'utf8'));
 const accel=accelerator(process.platform,process.arch,config.arch);
-const child=spawn(resourcePath(root,config.binary),['-machine',config.arch==='arm64'?'virt':'q35','-accel',accel,'-m','512','-S','-display','none','-nodefaults','-qmp','stdio'],{stdio:'pipe',windowsHide:true});
+const child=spawn(resourcePath(root,config.binary),['-machine',config.arch==='arm64'?'virt':'q35','-accel',accel,'-m','512','-S','-display','none','-nodefaults','-qmp','stdio',...(accel==='hvf'||accel==='kvm'?['-cpu','host']:[])],{stdio:'pipe',windowsHide:true});
 let stderr=''; child.stderr.on('data',data=>stderr+=data);
 const exited=new Promise(resolve=>{child.once('exit',resolve);child.once('error',resolve);});
 try {const qmp=new Qmp(child);await qmp.ready;await qmp.command('quit');await exited;console.log('HARDWARE_ACCELERATOR_AVAILABLE',accel);}

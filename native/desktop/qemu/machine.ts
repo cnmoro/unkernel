@@ -40,11 +40,12 @@ export class QemuMachine {
     private constructor(options: QemuOptions) {this.options = options;}
     static async start(options: QemuOptions) {
         const vm = new QemuMachine(options);
-        try {await vm.launch(); return vm;} catch (error) {vm.child?.kill(); vm.seed?.close(); if (vm.temporary) await fs.rm(vm.temporary, {recursive: true, force: true}); throw error;}
+        try {await vm.launch(); return vm;} catch (error) {if (vm.child) {vm.child.kill(); await vm.exited;} vm.seed?.close(); if (vm.temporary) await fs.rm(vm.temporary, {recursive: true, force: true}); throw error;}
     }
     private log(text: string) {this.options.onLog?.(text);}
     private async launch() {
         const opts = this.options;
+        if (opts.tap && process.platform !== 'win32') throw new Error('Ethernet bridging requires Windows');
         this.config = JSON.parse(await fs.readFile(path.join(opts.resources, 'qemu.json'), 'utf8'));
         if (this.config.schema !== 1 || !['amd64', 'arm64'].includes(this.config.arch)) throw new Error('Unsupported QEMU resource manifest');
         const accel = accelerator(process.platform, process.arch, this.config.arch, opts.testTcg);
@@ -93,12 +94,15 @@ export class QemuMachine {
         const address = this.seed.address(); if (!address || typeof address === 'string') throw new Error('Cannot create guest configuration endpoint');
         const args = argumentsFor(this.config, opts.resources, disk, accel, opts.memoryMiB, opts.cpus, `http://10.0.2.2:${address.port}/${token}/`, this.identity.mac, path.join(this.root, 'boot.log'), opts.tap);
         this.log(`Disk: ${disk}\n`);
+        if (opts.tap) this.log(`Ethernet guest MAC ${lanMac(this.identity.mac)}; adapter ${opts.tap}\n`);
         this.log(`QEMU Debian ${this.config.arch}; accelerator=${accel}; ${opts.cpus} CPUs; ${opts.memoryMiB} MiB\n`);
         this.child = spawn(resourcePath(opts.resources, this.config.binary), args, {stdio: 'pipe', windowsHide: true});
         this.child.stderr.on('data', data => {this.stderr = (this.stderr + data).slice(-16384); this.log(data.toString());});
+        const parentExit = () => {if (!this.ended) this.child.kill();};
+        process.once('exit', parentExit);
         this.exited = new Promise(resolve => {
             const finish = (code: number) => {
-                if (this.ended) return; this.ended = true; this.ssh?.end(); this.files?.close(); this.seed?.close();
+                if (this.ended) return; this.ended = true; process.off('exit', parentExit); this.ssh?.end(); this.files?.close(); this.seed?.close();
                 const done = this.temporary ? fs.rm(this.temporary, {recursive: true, force: true}) : Promise.resolve();
                 void done.catch(error => this.log(String(error))).finally(() => resolve(code));
             };
@@ -125,7 +129,7 @@ export class QemuMachine {
                     ssh.connect({host: '127.0.0.1', port: this.port, username: 'user', privateKey: this.identity.privateKey, readyTimeout: 5000,
                         hostVerifier: (key: Buffer) => key.length === hostKey.length && timingSafeEqual(key, hostKey)});
                 });
-                this.ssh = ssh; ssh.on('error', error => this.log(`Guest connection: ${error.message}\n`));
+                this.ssh = ssh; ssh.setNoDelay(true); ssh.on('error', error => this.log(`Guest connection: ${error.message}\n`));
                 break;
             } catch (error) {ssh.destroy(); if (Date.now() + 1000 >= deadline) throw error; await delay(1000);}
         }
@@ -135,6 +139,7 @@ export class QemuMachine {
         const grow = await this.exec('/bin/sh', ['-ec', 'root=$(findmnt -n -o SOURCE /); parent=$(lsblk -ndo PKNAME "$root"); part=$(cat /sys/class/block/$(basename "$root")/partition); growpart "/dev/$parent" "$part" || [ "$?" = 1 ]; resize2fs "$root"'], {user: 'root'});
         if (grow.exitCode !== 0) throw new Error('Guest disk growth failed: ' + grow.stderr);
         await this.configureZram();
+        this.seed?.close();
         this.log('Debian systemd and private guest control are ready.\n');
     }
     private async configureZram() {
@@ -186,7 +191,15 @@ export class QemuMachine {
     async desktop(_simpleBackground = false) {
         const result = await this.exec('/bin/systemctl', ['start', 'unkernel-desktop.service'], {user: 'root'});
         if (result.exitCode !== 0) throw new Error(result.stderr || 'Could not start the desktop');
-        for (let attempt = 0; attempt < 120; attempt++) {try {return await this.connect(5901);} catch {await delay(500);}}
+        for (let attempt = 0; attempt < 120; attempt++) {
+            let socket: GuestSocket;
+            try {socket = await this.connect(5901);} catch {await delay(500); continue;}
+            try {
+                const config = await this.exec('/usr/bin/tigervncconfig', ['-display', ':1', '-set', 'SendCutText=1', 'AcceptCutText=1', 'SendPrimary=0', 'SetPrimary=0'], {env: {XAUTHORITY: '/run/unkernel-desktop/Xauthority'}});
+                if (config.exitCode !== 0) throw new Error('Cannot configure desktop clipboard: ' + config.stderr);
+                return socket;
+            } catch (error) {await socket.close(); throw error;}
+        }
         throw new Error('The desktop server did not become ready');
     }
     async desktopSettings(_outlines: boolean) {return 'QEMU guest; live window dragging and full XFCE desktop.\n';}

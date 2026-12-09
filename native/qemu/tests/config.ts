@@ -23,3 +23,12 @@ test('SSH forward parsing and shell quoting do not reinterpret user values', () 
     assert.equal(shellQuote("a'b;$(uname)"),"'a'\\''b;$(uname)'");
     assert.throws(()=>shellQuote('x\0y'));
 });
+
+test('Windows TAP adapter names remain one JSON value', () => {
+    const config = {schema: 1 as const, arch: 'amd64' as const, binary: 'qemu.exe', imageTool: 'qemu-img.exe', image: 'debian.qcow2'};
+    const name = 'Local Ethernet,1';
+    const args = argumentsFor(config, '/app', '/disk', 'whpx', 4096, 4, 'http://10.0.2.2/seed/', '52:54:00:01:02:03', '/boot.log', name);
+    const lan = JSON.parse(args[args.lastIndexOf('-netdev') + 1]!);
+    assert.equal(lan.ifname, name);
+    assert.match(args.at(-1)!, /mac=52:54:00:01:02:83/);
+});

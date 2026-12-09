@@ -53,7 +53,7 @@ const os = require('node:os');
                 await page.waitForFunction(() => document.body.classList.contains('fullscreen'));
                 assert.equal(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].isFullScreen()), true);
                 assert.equal(await page.locator('header').isVisible(), false);
-                await page.keyboard.press('Control+Alt+f');
+                await app.evaluate(({BrowserWindow}) => {const wc=BrowserWindow.getAllWindows()[0].webContents; wc.sendInputEvent({type:'keyDown',keyCode:'F',modifiers:['control','alt']}); wc.sendInputEvent({type:'keyUp',keyCode:'F',modifiers:['control','alt']});});
                 await page.waitForFunction(() => !document.body.classList.contains('fullscreen'));
                 console.log('DESKTOP_NATIVE_FULLSCREEN_PASS');
             }

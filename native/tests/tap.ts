@@ -6,11 +6,14 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {createHash} from 'node:crypto';
+import {QemuMachine} from '../desktop/qemu/machine.ts';
 import {NativeMachine} from '../machine.ts';
 import {tapAdapters} from '../desktop/network.ts';
 import {tapDhcp} from './tap-dhcp.ts';
 if (process.platform !== 'win32' || !process.env.NATIVE_TAP) throw new Error('Use the isolated Windows TAP CI helper');
-assert.ok((await tapAdapters()).some(a => a.guid.toLowerCase() === process.env.NATIVE_TAP!.toLowerCase()));
+const adapter = (await tapAdapters()).find(a => a.guid.toLowerCase() === process.env.NATIVE_TAP!.toLowerCase());
+assert.ok(adapter);
+const qemu = !!process.env.KW_QEMU_RESOURCES;
 const payload = Buffer.alloc(1024 * 1024);
 for (let i = 0; i < payload.length; i++) payload[i] = i % 251;
 const expected = createHash('sha256').update(payload).digest('hex');
@@ -27,15 +30,15 @@ server.listen(0, '192.0.2.1'); await once(server, 'listening');
 const address = server.address(); if (!address || typeof address === 'string') throw new Error('No test server');
 const dhcp = process.env.NATIVE_TAP_DHCP === '1' ? await tapDhcp() : undefined;
 let bootLog = '';
-const vm = await NativeMachine.start({executable: process.env.NATIVE_EXE!, initrd: process.env.NATIVE_INITRD!, distro: process.env.NATIVE_DISTRO!,
-    tap: process.env.NATIVE_TAP, memoryMiB: 2048, timeout: 180, onLog: s => {
-        process.stderr.write(s); bootLog = (bootLog + s).slice(-4096);
-        const mac = bootLog.match(/guest MAC ([0-9a-f:]{17});/);
-        if (mac && dhcp) dhcp.state.mac = mac[1]!.replaceAll(':', '');
-    }});
+const onLog = (s: string) => {
+    process.stderr.write(s); bootLog = (bootLog + s).slice(-4096);
+    const mac = bootLog.match(/guest MAC ([0-9a-f:]{17});/);
+    if (mac && dhcp) dhcp.state.mac = mac[1]!.replaceAll(':', '');
+};
+const vm = qemu ? await QemuMachine.start({resources: process.env.KW_QEMU_RESOURCES!, memoryMiB: 4096, cpus: 2, diskGiB: 12, zramMiB: 0, tap: adapter.name, testTcg: process.env.KW_QEMU_TEST_TCG === '1', onLog}) : await NativeMachine.start({executable: process.env.NATIVE_EXE!, initrd: process.env.NATIVE_INITRD!, distro: process.env.NATIVE_DISTRO!, tap: process.env.NATIVE_TAP, memoryMiB: 2048, timeout: 180, onLog});
 try {
-    await vm.ready(); await vm.lanDhcp();
-    let r = await vm.exec('/bin/systemctl', ['is-active', 'unkernel-lan-dhcp'], {user: 'root'});
+    await vm.ready(300000); await vm.lanDhcp();
+    let r = await vm.exec('/bin/systemctl', ['is-active', qemu ? 'systemd-networkd' : 'unkernel-lan-dhcp'], {user: 'root'});
     assert.equal(r.stdout.trim(), 'active');
     if (!dhcp) {
     await vm.exec('/bin/systemctl', ['stop', 'unkernel-lan-dhcp'], {user: 'root'});
@@ -43,7 +46,7 @@ try {
     assert.equal(r.exitCode, 0, r.stderr); assert.match(r.stdout, /192\.0\.2\.2\/24/);
     } else {
         const end = Date.now() + 30000;
-        do {r = await vm.exec('/bin/sh', ['-c', 'ip -4 addr show eth0; ip route']); if (r.stdout.includes('192.0.2.2/24') && r.stdout.includes('default via 192.0.2.1')) break; await new Promise(r => setTimeout(r, 250));} while (Date.now() < end);
+        do {r = await vm.exec('/bin/sh', ['-c', 'ip -4 addr; ip route']); if (r.stdout.includes('192.0.2.2/24') && r.stdout.includes('default via 192.0.2.1')) break; await new Promise(r => setTimeout(r, 250));} while (Date.now() < end);
         assert.match(r.stdout, /192\.0\.2\.2\/24/); assert.match(r.stdout, /default via 192\.0\.2\.1/);
         console.log('TAP_DHCP_ROUTER_LEASE_PASS');
     }

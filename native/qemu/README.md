@@ -17,7 +17,8 @@ Hardware CPU execution does not imply GPU passthrough or accelerated Linux 3D.
 
 Enable CPU virtualization in firmware and **Windows Hypervisor Platform** in
 Windows Features, then restart Windows if requested. QEMU is bundled with the app;
-users do not install QEMU separately. An unavailable hypervisor produces a boot
+users do not install QEMU separately. Networking uses the host connection directly;
+no Wisp server is needed. An unavailable hypervisor produces a boot
 error with setup instructions instead of starting a slower emulator. Windows x64
 uses an amd64 Debian image. The optional TAP Ethernet bridge still needs the
 separate driver/bridge setup documented in [the native guide](../README.md).
@@ -27,7 +28,9 @@ separate driver/bridge setup documented in [the native guide](../README.md).
 Use the Apple Silicon build on an Apple Silicon Mac. QEMU and its dependencies
 are bundled and signed with the Hypervisor Framework entitlement. Development
 packages have ad-hoc signatures; a public release requires Developer ID signing
-and notarization. The Windows x64 image cannot be opened as an ARM64 installation.
+and notarization. Open the DMG and drag the app to Applications. For a trusted
+development download blocked by Gatekeeper, use macOS System Settings → Privacy
+& Security → Open Anyway after attempting to open it. The Windows x64 image cannot be opened as an ARM64 installation.
 
 ## Storage and sharing
 
@@ -40,6 +43,10 @@ installation directory. QEMU uses its disk locking and flush mechanisms; ext4
 provides journal recovery. A crash can still lose unsynced writes. Never run two
 copies against one disk. Capacity only grows, and the guest expands its root
 filesystem after boot. Scheduled and clean-shutdown TRIM reclaim free blocks.
+An abnormal application exit may leave QEMU running; its disk lock prevents a
+second writer. Shut down that guest before reopening it; never force-unlock a
+live disk. A forced process termination has the same unsynced-write risk as a
+power failure.
 Without a selected folder, the app uses a temporary installation and deletes it
 after QEMU exits.
 
@@ -113,3 +120,8 @@ KW_QEMU_RESOURCES=/absolute/path/to/resources node native/qemu/tests/integration
 hypervisor. Results under that override prove guest functionality, not WHPX/HVF
 availability or hardware-accelerated performance. Real Windows and Apple Silicon
 acceptance must confirm the reported accelerator and full-screen behavior.
+
+The `QEMU desktop` GitHub workflow builds both image architectures, bundles and
+signs the Mac runtime, creates Windows Setup and macOS DMG artifacts, and records
+a hardware accelerator probe separately from guest and UI tests. Hosted runners
+that lack nested virtualization explicitly use TCG for functional tests only.

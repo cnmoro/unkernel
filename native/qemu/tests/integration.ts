@@ -15,6 +15,7 @@ try {
         await vm.ready(300000); console.log('QEMU_BOOT_READY_MS',Date.now()-start);
         const check=async (command:string) => {const r=await vm!.exec('/bin/sh',['-ec',command],{user:'root'});assert.equal(r.exitCode,0,r.stderr);return r.stdout;};
         assert.match(await check('ps -p 1 -o comm='),/systemd/);
+        await check('modprobe tun; ip tuntap add dev unkernel-test mode tun; ip link delete unkernel-test');
         assert.equal((await check('cat /sys/block/zram0/disksize')).trim(),String(512*1048576));
         if (reboot) assert.equal((await check('cat /home/user/persistence-test')).trim(),'persistent file');
         else await check("printf 'persistent file\\n' > /home/user/persistence-test");
@@ -27,6 +28,15 @@ try {
         const desktop=await vm.desktop(); const reader=desktop.readable.getReader();const greeting=await reader.read();assert.match(new TextDecoder().decode(greeting.value),/^RFB /);reader.releaseLock();await desktop.close();
         assert.ok(Number((await check('df -B1 --output=size / | tail -1')).trim()) > (reboot?14:10)*1024**3);
         console.log('QEMU_SYSTEMD_ZRAM_NETWORK_FOLDERS_DESKTOP_PERSISTENCE_PASS',reboot?'reboot':'first');
-        assert.equal(await vm.shutdown(),0);vm=undefined;
+        if (reboot) {
+            // The same command a user can type in the terminal must end QEMU
+            // cleanly and trigger the app's exit/persistence path.
+            await vm.exec('/bin/sh', ['-c', 'sudo shutdown -h now']).catch(() => {});
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {assert.equal(await Promise.race([vm.exited, new Promise((_, reject) => {timer=setTimeout(() => reject(new Error('Terminal shutdown did not stop QEMU')),120000);})]),0);}
+            finally {clearTimeout(timer);}
+            console.log('QEMU_TERMINAL_SHUTDOWN_PASS');
+        } else assert.equal(await vm.shutdown(),0);
+        vm=undefined;
     }
 } finally {if(vm && vm.child.exitCode===null){vm.child.kill();await vm.exited;}await fs.rm(root,{recursive:true,force:true});}

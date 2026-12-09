@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const {PNG} = require('pngjs');
 const fs = require('node:fs/promises'), path = require('node:path'), os = require('node:os');
 (async () => {
+    const qemu = process.env.QEMU_DESKTOP_TEST === '1';
     const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'native-interaction-'));
     let app, savedClipboard;
     async function state(predicate = () => true, timeout = 90000) {
@@ -44,8 +45,8 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
         await page.waitForFunction(() => !document.querySelector('#boot').disabled);
         await page.locator('#memory').fill(String(Math.min(Number(await page.locator('#memory').getAttribute('max')), Number(process.env.NATIVE_MEMORY_MIB ?? 8192))));
         await page.locator('#cpus').fill(String(Math.min(Number(await page.locator('#cpus').getAttribute('max')), Number(process.env.NATIVE_CPUS ?? 4))));
-        await page.locator('#light-drag').setChecked(process.env.INTERACTION_OUTLINES === '1');
-        await page.locator('#simple-background').setChecked(process.env.INTERACTION_FULL_DESKTOP !== '1');
+        if (!qemu) await page.locator('#light-drag').setChecked(process.env.INTERACTION_OUTLINES === '1');
+        if (!qemu) await page.locator('#simple-background').setChecked(process.env.INTERACTION_FULL_DESKTOP !== '1');
         if (process.env.NATIVE_JIT === '1') await page.locator('#jit').check();
         await page.locator('#auto-desktop').check(); await page.locator('#boot').click();
         await page.waitForFunction(() => document.querySelector('#status').textContent === 'Running', {}, {timeout: 240000});
@@ -55,7 +56,7 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
         await new Promise(resolve => setTimeout(resolve, Number(process.env.INTERACTION_SETTLE_MS ?? 120000)));
         // Read the composited screenshot, never getImageData on the VNC canvas:
         // repeated canvas readback can make Chromium switch to software rendering.
-        await page.evaluate(() => window.nativeLinux.write('DISPLAY=:1 XAUTHORITY=/run/kw-desktop/Xauthority python3 /mnt/folder1/probe.py /mnt/folder1 > /mnt/folder1/probe.log 2>&1\r'));
+        await page.evaluate(qemu => window.nativeLinux.write(`REQUIRE_DESKTOP=${qemu ? '1' : '0'} DISPLAY=:1 XAUTHORITY=/run/${qemu ? 'unkernel-desktop' : 'kw-desktop'}/Xauthority python3 /mnt/folder1/probe.py /mnt/folder1 > /mnt/folder1/probe.log 2>&1 &\r`), qemu);
         const backgroundDeadline = Date.now() + 90000;
         while (!await fs.stat(path.join(folder, 'background-ready')).catch(() => false)) {
             assert.ok(Date.now() < backgroundDeadline, 'The background probe must start');
@@ -98,6 +99,16 @@ const fs = require('node:fs/promises'), path = require('node:path'), os = requir
             await focusEntry(); await shortcut('a'); await state(s => s.selection[1] - s.selection[0] === [...s.text].length); await shortcut('c', process.platform === 'darwin');
             const end = Date.now() + 15000; let observed;
             do {observed = await app.evaluate(({clipboard}) => clipboard.readText()); if (observed === guestText) break; await new Promise(r => setTimeout(r, 100));} while (Date.now() < end);
+            if (observed !== guestText && qemu) {
+                await fs.writeFile(path.join(folder, 'read-clipboard.py'), `import ctypes as c\ng=c.CDLL('libgtk-3.so.0');d=c.CDLL('libgdk-3.so.0')\ng.gtk_init(None,None)\nd.gdk_atom_intern.restype=c.c_void_p\na=d.gdk_atom_intern(b'CLIPBOARD',False)\ng.gtk_clipboard_get.argtypes=[c.c_void_p];g.gtk_clipboard_get.restype=c.c_void_p\nb=g.gtk_clipboard_get(a)\ng.gtk_clipboard_wait_for_text.argtypes=[c.c_void_p];g.gtk_clipboard_wait_for_text.restype=c.c_char_p\nprint(g.gtk_clipboard_wait_for_text(b))\n`);
+                await page.evaluate(() => window.nativeLinux.write('DISPLAY=:1 XAUTHORITY=/run/unkernel-desktop/Xauthority python3 /mnt/folder1/read-clipboard.py > /mnt/folder1/clipboard-observed.txt 2>&1\r'));
+
+                await page.evaluate(() => window.nativeLinux.write('DISPLAY=:1 XAUTHORITY=/run/unkernel-desktop/Xauthority tigervncconfig -get SendCutText > /mnt/folder1/vnc-config.txt; sudo journalctl -u unkernel-desktop --no-pager > /mnt/folder1/vnc-log.txt\r'));
+                await new Promise(r => setTimeout(r, 3000));
+                console.error('GUEST_CLIPBOARD', await fs.readFile(path.join(folder, 'clipboard-observed.txt'), 'utf8').catch(String));
+                console.error('GUEST_VNC_CONFIG', await fs.readFile(path.join(folder, 'vnc-config.txt'), 'utf8').catch(String));
+                console.error('GUEST_VNC_LOG', (await fs.readFile(path.join(folder, 'vnc-log.txt'), 'utf8').catch(String)).slice(-5000));
+            }
             assert.equal(observed, guestText); console.log('GUEST_TO_HOST_COPY_PASS');
             await page.locator('#clipboard').uncheck();
             await app.evaluate(async ({clipboard}) => {await clipboard.writeText('disabled host clipboard');});

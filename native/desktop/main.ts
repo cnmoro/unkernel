@@ -266,7 +266,7 @@ async function main() {
         trusted(event);
         const ready = hardwareBackend || [executable, initrd, distro, template].every(existsSync);
         if (ready) await loadFeatures();
-        return {backend: hardwareBackend ? 'qemu' : 'native', hasTap, maxMemory, hasJit, hasSmpJit, maxCpus, memory: Math.max(512, Math.min(4096, Math.floor(maxMemory / 2))), ready, resources, root, android: androidCaps};
+        return {backend: hardwareBackend ? 'qemu' : 'native', hasTap, maxMemory, hasJit, hasSmpJit, maxCpus, memory: Math.max(512, Math.min(4096, Math.floor(maxMemory / 2))), ready, resources: hardwareBackend ? qemuResources : resources, root, android: androidCaps};
     });
     ipcMain.handle('tap-adapters', async event => {trusted(event); return tapAdapters();});
     ipcMain.handle('network-setup', async (event, action) => {
@@ -292,7 +292,7 @@ async function main() {
         await fs.writeFile(selected.filePath, JSON.stringify({
             date: new Date().toISOString(), version: app.getVersion(), platform: process.platform,
             arch: process.arch, osRelease: os.release(), totalMemory: os.totalmem(), freeMemory: os.freemem(),
-            backend: hardwareBackend ? 'qemu' : 'native', availableCpus: os.availableParallelism(), guest: currentGuest, running: !!vm, resources, storage, disk,
+            backend: hardwareBackend ? 'qemu' : 'native', availableCpus: os.availableParallelism(), guest: currentGuest, running: !!vm, resources: hardwareBackend ? qemuResources : resources, storage, disk,
             versions: process.versions, graphics: app.getGPUFeatureStatus(),
             gpu: await app.getGPUInfo('basic').catch(error => ({error: String(error)})), bootLog,
         }, null, 2), {mode: 0o600});
@@ -321,7 +321,8 @@ async function main() {
         if (!Number.isInteger(memory) || memory < 512 || memory > caps.maxMemory || (guest === 'android' && memory < 2048) || !Number.isInteger(gib) || gib < (hardwareBackend ? 12 : 4) || gib > 1024) throw new Error('Invalid memory or disk size');
         if (!Number.isInteger(cpus) || cpus < 1 || cpus > caps.maxCpus || (!hardwareBackend && cpus > 1 && !existsSync(smpExe))) throw new Error('Requested CPU configuration is unavailable');
         const tap = selectedTap(options?.network, options?.tap, hasTap && guest === 'debian');
-        if (tap && !(await tapAdapters()).some(a => a.guid.toLowerCase() === tap.toLowerCase())) throw new Error('The selected TAP adapter is no longer installed. Refresh the adapter list.');
+        const adapter = tap ? (await tapAdapters()).find(a => a.guid.toLowerCase() === tap.toLowerCase()) : undefined;
+        if (tap && !adapter) throw new Error('The selected TAP adapter is no longer installed. Refresh the adapter list.');
         booting = true;
         try {
             if (hardwareBackend && guest !== 'debian') throw new Error('The hardware backend supports Debian only');
@@ -331,7 +332,7 @@ async function main() {
             }
             const data = hardwareBackend ? undefined : await dataDisk(gib, guest);
             currentGuest = guest; pendingFrame = false; pendingAudio = 0; lastFrame = undefined;
-            const current = hardwareBackend ? await QemuMachine.start({resources: qemuResources, storage, memoryMiB: memory, cpus, diskGiB: gib, zramMiB, tap, onLog: report, testTcg: process.env.KW_QEMU_TEST_TCG === '1'}) : await NativeMachine.start({guest, executable: cpus > 1 ? smpExe : upExe, initrd: guest === 'android' ? androidInitrd : initrd, distro: guest === 'android' ? androidDistro : distro, data, memoryMiB: memory, cpus, zramMiB, tap, jit: jit ? true : undefined,
+            const current = hardwareBackend ? await QemuMachine.start({resources: qemuResources, storage, memoryMiB: memory, cpus, diskGiB: gib, zramMiB, tap: adapter?.name, onLog: report, testTcg: process.env.KW_QEMU_TEST_TCG === '1'}) : await NativeMachine.start({guest, executable: cpus > 1 ? smpExe : upExe, initrd: guest === 'android' ? androidInitrd : initrd, distro: guest === 'android' ? androidDistro : distro, data, memoryMiB: memory, cpus, zramMiB, tap, jit: jit ? true : undefined,
                 onFrame: guest === 'android' ? frame => {lastFrame = frame; sendFrame();} : undefined,
                 onAudio: guest === 'android' ? chunk => {
                     if (window.isDestroyed() || (chunk.event === 5 && pendingAudio >= 32)) return;

@@ -78,6 +78,11 @@ jobs:
         with:
           name: qemu-image-${{ matrix.guest }}
           path: qemu-image
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: matrix.platform == 'win32'
+        with:
+          path: qemu-runtime/qemu-installer.exe
+          key: qemu-windows-${{ hashFiles('native/qemu/windows-runtime.py') }}
       - name: Build UI and fetch QEMU
         run: |
           npm ci --prefix native/desktop
@@ -115,12 +120,25 @@ jobs:
           # Hosted runners may not expose nested virtualization. The probe records
           # this explicitly; TCG here validates functionality, never performance.
           if [ -f qemu-no-hypervisor ]; then export KW_QEMU_TEST_TCG=1; fi
+          if [ '${{ matrix.platform }}' = darwin ]; then
+            test "$GITHUB_ACTIONS" = true
+            test "$(brew --prefix)" = /opt/homebrew
+            sudo mv /opt/homebrew /opt/unkernel-ci-homebrew
+            trap 'sudo mv /opt/unkernel-ci-homebrew /opt/homebrew' EXIT
+          fi
           node native/qemu/tests/integration.ts > integration.log 2>&1
           QEMU_DESKTOP_TEST=1 NATIVE_CPUS=2 NATIVE_SCREENSHOTS="$PWD/screenshots" node native/desktop/test.cjs > desktop.log 2>&1
+          QEMU_DESKTOP_TEST=1 NATIVE_CPUS=4 NATIVE_MEMORY_MIB=4096 INTERACTION_SETTLE_MS=15000 INTERACTION_FULL_DESKTOP=1 NATIVE_SCREENSHOTS="$PWD/screenshots" node native/desktop/interaction.cjs > interaction.log 2>&1
+      - name: Windows isolated TAP DHCP and transfers
+        if: matrix.platform == 'win32'
+        run: |
+          if [ -f qemu-no-hypervisor ]; then export KW_QEMU_TEST_TCG=1; fi
+          pwsh -NoProfile -File native/tests/tap-windows.ps1 > tap.log 2>&1
       - name: Windows installer
         if: matrix.platform == 'win32'
         run: |
-          python native/desktop/installer.py 'qemu-packages/Unkernel Desktop-win32-x64' Unkernel-Debian-QEMU-Windows-x64-Setup.exe --makensis '/c/Program Files (x86)/NSIS/makensis.exe'
+          python native/desktop/installer.py 'qemu-packages/Unkernel Desktop-win32-x64' Unkernel-Debian-QEMU-Windows-x64-Setup.exe --makensis 'C:/Program Files (x86)/NSIS/makensis.exe'
+          NATIVE_INSTALLER="$(cygpath -m "$PWD/Unkernel-Debian-QEMU-Windows-x64-Setup.exe")" python native/tests/installer.py > installer.log 2>&1
       - name: macOS disk image
         if: matrix.platform == 'darwin'
         run: |
@@ -147,5 +165,8 @@ jobs:
             accelerator.log
             integration.log
             desktop.log
+            interaction.log
+            tap.log
+            installer.log
             screenshots
           if-no-files-found: ignore

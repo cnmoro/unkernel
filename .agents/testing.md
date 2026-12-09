@@ -12,6 +12,7 @@ Run the row for what you changed, and no more.
 
 | Change | Quick check |
 | --- | --- |
+| QEMU desktop (`native/qemu/`, `native/desktop/qemu/`) | `node --test native/qemu/tests/config.ts`; desktop TypeScript check; `KW_QEMU_RESOURCES=... node native/qemu/tests/integration.ts`; `QEMU_DESKTOP_TEST=1 node native/desktop/test.cjs` and `interaction.cjs` with `INTERACTION_FULL_DESKTOP=1`. Use `KW_QEMU_TEST_TCG=1` only for explicit functional testing without a hypervisor; record this separately from WHPX/HVF performance. The QEMU desktop workflow packages and tests both targets, including a Mac test with Homebrew hidden. |
 | Emulator (`src/`, `test/guest/`, `include/`) | `zig build test` |
 | Kernel, `kw_emu.h`, JIT | `kernel/build.sh kernel`; `node js/cli.ts --append "console=hvc0 rdinit=/usr/bin/kwtest"` (`kwtest: 0 failure(s)`, exit 0); for JIT changes, again with `--no-jit` |
 | JIT control flow, regions, budget or polls | the row above; `zig build test -Dkwemu-a64-fuzz=20000` (the A64 block fuzz; a64/jit.md) |
@@ -51,6 +52,7 @@ contains changes to that area.
 
 | Area | Run |
 | --- | --- |
+| QEMU desktop (`native/qemu/`, `native/desktop/qemu/`) | `node --test native/qemu/tests/config.ts`; desktop TypeScript check; `KW_QEMU_RESOURCES=... node native/qemu/tests/integration.ts`; `QEMU_DESKTOP_TEST=1 node native/desktop/test.cjs` and `interaction.cjs` with `INTERACTION_FULL_DESKTOP=1`. Use `KW_QEMU_TEST_TCG=1` only for explicit functional testing without a hypervisor; record this separately from WHPX/HVF performance. The QEMU desktop workflow packages and tests both targets, including a Mac test with Homebrew hidden. |
 | Emulator (`src/`, `test/guest/`, `include/`) | `zig build test` (it also reruns the wasm64 unit tests and the guests on a JIT host without wasm SIMD, `a64-nosimd` and `wasm64+jit/nosimd`) and `zig build test -Dkwemu-atomics=true`, then the kernel row |
 | Kernel or `kw_emu.h` | `kernel/build.sh kernel` and `kernel/build.sh smp`; `node js/cli.ts --append "console=hvc0 rdinit=/usr/bin/kwtest"`, the same with `--kernel vendor/build/kernel/vmlinux`, and both again with `--no-jit` (expect `kwtest: 0 failure(s)`, exit 0); kwtest once more with `kw.isa=armv8` appended (the `isa` checks then expect SIGILL) and once with `--no-vsock`; abitest the same way (`rdinit=/usr/bin/abitest`, `abitest: 0 failure(s)`, exit 0; kernel/tests.md) with and without the JIT and with `--cpus 2`; the SMP kernel (below); `node test/wasi-node.ts` (`PASS`) |
 | Bundle, kernel patch, `build.sh` | `KPATCH_UP=vendor/build/kernel/vmlinux32.wasm KPATCH_SMP=vendor/build/kernel-smp/vmlinux32.wasm pnpm test:kpatch`; after a change to the stamps or the build, two clean builds into different `KW_BUILD` roots give the same `vmlinux32.wasm` files and bundle (`sha256sum`) |

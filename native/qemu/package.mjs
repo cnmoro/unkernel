@@ -20,7 +20,7 @@ if (platform==='darwin' && process.platform!=='darwin') throw new Error('macOS p
 const stage=await fs.mkdtemp(path.join(os.tmpdir(),'unkernel-qemu-package-'));
 try {
     const app=path.join(stage,'app'), resources=path.join(stage,'qemu'); await fs.mkdir(app); await fs.mkdir(resources);
-    await fs.cp(path.join(desktop,'dist'),path.join(app,'dist'),{recursive:true}); await copyRuntimeDependencies(app);
+    await fs.cp(path.join(desktop,'dist'),path.join(app,'dist'),{recursive:true,dereference:true}); await copyRuntimeDependencies(app);
     const pkg=JSON.parse(await fs.readFile(path.join(desktop,'package.json'),'utf8'));
     await fs.writeFile(path.join(app,'package.json'),JSON.stringify({name:pkg.name,version:pkg.version,main:'dist/main.cjs',license:pkg.license}));
     const binary=platform==='win32'?'qemu-system-x86_64.exe':platform==='darwin'?'qemu-system-aarch64':'qemu-system-x86_64';
@@ -28,11 +28,11 @@ try {
     if (platform==='win32') {
         // Only x86-64 system execution and disk tools are needed, plus their DLLs and firmware.
         for (const item of await fs.readdir(source,{withFileTypes:true})) {
-            if (item.name===binary || item.name===imageTool || item.name.endsWith('.dll') || ['share','etc','lib','licenses','COPYING','COPYING.LIB','README.txt','README.rst','VERSION'].includes(item.name)) await fs.cp(path.join(source,item.name),path.join(resources,item.name),{recursive:true});
+            if (item.name===binary || item.name===imageTool || item.name.endsWith('.dll') || ['share','etc','lib','licenses','COPYING','COPYING.LIB','README.txt','README.rst','VERSION'].includes(item.name)) await fs.cp(path.join(source,item.name),path.join(resources,item.name),{recursive:true,dereference:true});
         }
     } else {
         for (const name of [binary,imageTool]) {await fs.copyFile(path.join(source,'bin',name),path.join(resources,name)); await fs.chmod(path.join(resources,name),0o755);}
-        await fs.cp(path.join(source,'share/qemu'),path.join(resources,'share/qemu'),{recursive:true});
+        await fs.cp(path.join(source,'share/qemu'),path.join(resources,'share/qemu'),{recursive:true,dereference:true});
         if (platform==='darwin') execFileSync('python3',[path.join(desktop,'macos-libraries.py'),resources,'--qemu'],{stdio:'inherit'});
     }
     const licenses=path.join(resources,'licenses'); await fs.mkdir(licenses,{recursive:true});
@@ -48,7 +48,7 @@ try {
         for (const formula of ['qemu',...dependencies]) {
             const prefix=execFileSync('brew',['--prefix',formula],{encoding:'utf8'}).trim();
             const destination=path.join(licenses,'homebrew',formula); await fs.mkdir(destination,{recursive:true});
-            for(const file of await fs.readdir(prefix)) if (/^(copying|license|notice|authors|\.brew)/i.test(file)) await fs.cp(path.join(prefix,file),path.join(destination,file),{recursive:true});
+            for(const file of await fs.readdir(prefix)) if (/^(copying|license|notice|authors|\.brew)/i.test(file)) await fs.cp(path.join(prefix,file),path.join(destination,file),{recursive:true,dereference:true});
         }
         await fs.writeFile(path.join(licenses,'homebrew-formulas.json'),execFileSync('brew',['info','--json=v2','qemu',...dependencies]));
     }

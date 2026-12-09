@@ -49,7 +49,7 @@ api.on('desktop-clipboard-shortcut', ({key, shift, text}) => {
 });
 function log(value) { $('log').textContent = ($('log').textContent + value).slice(-200000); $('log').scrollTop = $('log').scrollHeight; }
 function error(e) { $('status').textContent = String(e.message ?? e); log(`${e}\n`); }
-function state(active) { running = active; $('setup').hidden = active; for (const id of ['desktop-tab','mount','shutdown']) $(id).disabled = !active; }
+function state(active) { running = active; $('setup').hidden = active; for (const id of ['desktop-tab','mount','shutdown','fullscreen']) $(id).disabled = !active; }
 function size() { if (!$('terminal').hidden) {fit.fit(); api.resize(terminal.cols, terminal.rows);} }
 function showTerminal() { void clipboardState(false); releaseAndroidInput(); $('android').hidden = true; if (rfb) rfb.resizeSession = false; $('desktop').hidden = true; $('terminal').hidden = false; size(); terminal.focus(); }
 async function showDesktop() {
@@ -68,7 +68,7 @@ async function showDesktop() {
 api.on('terminal', bytes => terminal.write(new Uint8Array(bytes)));
 api.on('log', log);
 api.on('boot-failed-running', () => state(true));
-api.on('exit', code => {void clipboardState(false);releaseAndroidInput(); stopAudio(); state(false); rfb?.disconnect(); rfb = undefined; $('boot').disabled = false; $('status').textContent = code === 0 ? 'Shut down · disk flushed' : `Stopped with code ${code} · inspect log`;});
+api.on('exit', code => {void api.fullscreen(false); void clipboardState(false);releaseAndroidInput(); stopAudio(); state(false); rfb?.disconnect(); rfb = undefined; $('boot').disabled = false; $('status').textContent = code === 0 ? 'Shut down · disk flushed' : `Stopped with code ${code} · inspect log`;});
 terminal.onData(data => api.write(data));
 new ResizeObserver(size).observe($('terminal'));
 $('storage').onclick = async () => {try {const folder = await api.chooseStorage(); if (folder) $('storage-name').textContent = folder;} catch(e) {error(e);}};

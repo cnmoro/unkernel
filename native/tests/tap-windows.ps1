@@ -27,6 +27,7 @@ try {
         Start-Sleep -Milliseconds 500
     }
     New-NetFirewallRule -Name 'Unkernel-CI-TAP' -DisplayName 'Unkernel CI isolated TAP TCP' -Direction Inbound -Action Allow -Protocol TCP -InterfaceAlias $adapter.NetConnectionID -LocalAddress 192.0.2.1 -RemoteAddress 192.0.2.2 | Out-Null
+    if ($env:KW_QEMU_RESOURCES) { $env:NATIVE_TAP_DHCP = '1' }
     if ($env:NATIVE_TAP_DHCP -eq '1') { New-NetFirewallRule -Name 'Unkernel-CI-TAP-DHCP' -DisplayName 'Unkernel CI isolated TAP DHCP' -Direction Inbound -Action Allow -Protocol UDP -InterfaceAlias $adapter.NetConnectionID -LocalPort 67 | Out-Null }
     $env:NATIVE_TAP = $adapter.GUID
     node native/tests/tap.ts
