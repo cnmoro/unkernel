@@ -1,0 +1,177 @@
+# Native desktop development
+
+Experimental branch: `feat/native-desktop`. The existing browser release remains
+separate. The native backend runs the Unkernel Linux kernel and ARM64 Debian
+userland in a 64-bit process. The kernel and guest CPU do not run inside Chromium.
+Electron provides the window, terminal, noVNC display and folder picker.
+
+The Memory64 kernel is converted ahead of time to C with pinned WABT 1.0.39 and
+compiled to a native executable. WebAssembly is a build intermediate. ARM64 user
+instructions run through the interpreter compiled into that executable. This is
+not hardware virtualization: an x86 Windows PC still emulates ARM64 instructions.
+One CPU is currently supported. Native JIT, SMP and the separate Android ABI are
+not implemented in this backend.
+
+## Build the runtime
+
+Use a 64-bit Linux development host, C/C++ compilers, CMake, Git, Python 3, Node
+24+, Zig 0.16 and the kernel toolchain described in the root README. Install
+libslirp development files for networking (`libslirp-dev` on Debian/Ubuntu).
+Without them CMake explicitly builds a runtime **without networking**.
+
+First build the **unlowered UP Memory64** kernel and matching guest images using
+the root build instructions. Typical targets are:
+
+```sh
+kernel/build.sh toolchain
+kernel/build.sh kernel
+kernel/build.sh datadisk
+kernel/build.sh base
+kernel/build.sh distro debian
+KW_NATIVE_KERNEL="$PWD/vendor/build/kernel/vmlinux" native/build.sh
+```
+
+Do not pass `unkernel.wasm` (the web bundle), a lowered Memory32 kernel, or the SMP
+kernel to this build. `KW_NATIVE_BUILD`, `KW_NATIVE_WABT` and `JOBS` override build
+locations and parallelism. `KW_NATIVE_GENERATE_ONLY=1` stops after C generation.
+Generated files and binaries stay under `vendor/` and are not tracked.
+
+Boot a CLI session, attaching disks in this order:
+
+```sh
+vendor/build/native/host/unkernel-native \
+  --initrd vendor/build/initramfs/base.cpio --memory 8192 \
+  --disk-ro vendor/build/distro/debian.erofs --disk /path/to/data.img \
+  --append 'console=hvc0 kw.growdata=1'
+```
+
+Omit `--disk` for a temporary session. `sudo shutdown -h now` powers off the guest,
+then the host flushes and closes its disks. Exit codes are 0 (poweroff), 2
+(restart), 124 (test timeout), 253 (panic), 254 (trap) and 255 (host failure).
+`--timeout SECONDS` forcibly stops a test; it is not a clean shutdown.
+
+## Window with terminal and XFCE
+
+Assemble a directory containing `unkernel-native` (or `unkernel-native.exe`),
+`base.cpio`, `debian.erofs` and `kwdata.kwsparse.gz`, from the matching builds above.
+The Debian image must include the fork's XFCE, TigerVNC and kw-desktop service.
+A plain upstream image cannot provide this desktop.
+
+```sh
+cd native/desktop
+npm ci
+npm run setup
+npm run build
+KW_NATIVE_RESOURCES=/absolute/path/to/assets npm start
+```
+
+Choose RAM and disk capacity, optionally select a storage folder, and start
+Debian. The application creates `unkernel-native-data.img` there. Reopening the
+same folder reuses installed packages and files. The disk capacity is its logical
+maximum, not an assertion that the host has that much free space. Growing it
+requires a stopped guest; the next boot expands ext4 through `kw.growdata=1`.
+The desktop button starts XFCE and connects to guest-local TigerVNC through the
+packet bridge. Its resolution follows the window size. The terminal stays
+available as a separate view. Closing the window requests a guest shutdown; on
+failure the window stays open for inspection rather than silently killing Linux.
+
+“Share a folder” mounts the selected directory at `/mnt/folder1`, then folder2,
+and so on. Read-only is the default. Mounts last for the running session.
+Networking uses libslirp and the host's network directly, without a Wisp server.
+The guest does not get unrestricted access to host loopback services. Explicit
+TCP forwards use `--forward 8080:80`, bound only to host 127.0.0.1.
+
+## Import an existing browser disk
+
+Shut down the browser guest first. Select an empty destination storage folder,
+then “Import browser disk…” and select the source's `unkernel-data` directory
+(the one containing `disk.json`). Import validates checkpoint/transaction
+records, preserves the source and refuses to replace an existing native disk.
+Changes detected in the source during import abort publication. Browser locks
+and native OS locks do not interoperate: keep the browser guest stopped.
+
+For scripted use, the Python importer also accepts a sparse template:
+
+```sh
+python3 native/disk.py folder /path/to/unkernel-data /path/to/new-data.img
+python3 native/disk.py kwsparse vendor/build/disk/kwdata.kwsparse.gz /path/to/new-data.img
+vendor/build/native/host/unkernel-native --grow-disk /path/to/new-data.img --size-gib 32
+```
+
+Never shrink an existing disk. The runtime takes an exclusive lock on writable
+images and rejects a second writer. The native file backend propagates flushes
+to the host and reports final flush failures as failures. A crash or host power
+loss can still lose recent writes or require ext4 recovery. Copy a stopped disk
+for a backup; these mechanisms are not a guarantee against corruption.
+
+## Windows build and portable package
+
+The cross-build requires Zig 0.16, LLVM ar/ranlib and the generated C directory.
+`windows-deps.sh` downloads checksum-pinned MSYS2 libslirp/GLib dependencies into
+`vendor/`, without installing them on the development host.
+
+```sh
+native/windows-deps.sh
+cmake -S native -B vendor/build/native/windows \
+  -DCMAKE_TOOLCHAIN_FILE="$PWD/native/cmake/windows-zig.cmake" \
+  -DWABT_ROOT="$PWD/vendor/src/wabt-native" \
+  -DKERNEL_C_DIR="$PWD/vendor/build/native/generated" \
+  -DSLIRP_INCLUDE_DIR="$PWD/vendor/toolchain/native-windows/mingw64/include" \
+  -DSLIRP_LIBRARY="$PWD/vendor/toolchain/native-windows/mingw64/lib/libslirp.dll.a" \
+  -DCMAKE_BUILD_TYPE=Release
+cmake --build vendor/build/native/windows --parallel 4
+KW_NATIVE_RUNTIME="$PWD/vendor/build/native/windows/unkernel-native.exe" \
+KW_NATIVE_ASSETS=/absolute/path/to/assets node native/desktop/package.mjs win32 x64
+```
+
+The output directory under `vendor/build/native/packages/` contains
+`unkernel-desktop.exe` and its dependencies. Keep the whole directory together;
+the executable is not a single-file distribution. This is an unsigned development
+build. Packaging does not imply a Windows hardware validation or a public release.
+Linux packaging uses the same script with `linux x64` and the Linux executable.
+
+## macOS ARM64
+
+A compile-only cross-build is available with `native/cmake/macos-zig.cmake`.
+It does not supply macOS libslirp dependencies and is not a usable networking
+release by itself. On a real Apple Silicon Mac, install CMake and libslirp, build
+against the generated C and pinned WABT source with the native Apple compiler,
+and package using `node native/desktop/package.mjs darwin arm64`.
+Packaging bundled dylibs, signing/notarization and execution on a real Mac still
+need validation. Do not advertise the compile-only artifact as a finished Mac app.
+
+## Checks and current limits
+
+```sh
+node --test native/tests/import-folder.ts
+python3 -m unittest discover -s native/tests -p test_disk.py
+node node_modules/typescript/bin/tsc -p native/tsconfig.json --noEmit
+node node_modules/typescript/bin/tsc -p native/desktop/tsconfig.json --noEmit
+NATIVE_EXE=/absolute/path/to/unkernel-native \
+NATIVE_INITRD=/absolute/path/to/base.cpio NATIVE_DISTRO=/absolute/path/to/debian.erofs \
+  node native/tests/integration.ts
+KW_NATIVE_RESOURCES=/absolute/path/to/assets node native/desktop/test.cjs
+```
+
+On a headless Linux builder, run the desktop test under `xvfb-run -a`.
+`high-memory.c`, run as PID 1 with 8 GiB, writes and verifies a 5 GiB allocation
+and checks physical pages above 4 GiB through pagemap. Merely displaying 8 GiB
+in `free` is not considered sufficient validation.
+
+| Stage | Current state |
+| --- | --- |
+| 1. Branch and native architecture | Implemented |
+| 2. Kernel boot and stackful task switching | Linux and Windows/Wine kwtest pass |
+| 3. More than 4 GiB RAM | Linux 8 GiB boot and 5 GiB allocation verified |
+| 4. Debian/systemd, then SMP | Debian/systemd work; SMP pending |
+| 5. Persistent disk, import, growth | Implemented; importer tests pass |
+| 6. Local networking and mapped folders | HTTPS, read/write and read-only tests pass on Linux and Windows/Wine |
+| 7. Native JIT | Pending; interpreter only |
+| 8. Desktop window | Terminal/graphical session, resize, sharing, reboot and 8→12 GiB growth pass on Linux |
+| 9. Windows/macOS delivery | Windows cross-build/Wine tested; real Windows/Mac validation pending |
+| 10. Native Android | Pending; separate ABI and graphics host required |
+
+Measurements above are development checks from December 2026. Wine tests cover
+the Windows native executable; they do not establish that the Windows Electron
+shell and Windows folder backend work on a user's PC. No GPU acceleration or
+near-native guest CPU performance is claimed. XFCE startup is currently slow.

@@ -1,0 +1,28 @@
+{
+  "name": "unkernel-native-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop interface for the native Unkernel process",
+  "license": "MIT AND GPL-2.0-or-later",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "npm run build && electron .",
+    "test": "node test.cjs",
+    "setup": "install-electron"
+  },
+  "dependencies": {
+    "@novnc/novnc": "1.7.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "@types/ws": "8.18.2",
+    "electron": "45.6.2",
+    "esbuild": "0.28.2",
+    "playwright": "1.65.2"
+  },
+  "type": "module"
+}

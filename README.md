@@ -14,6 +14,14 @@
   <a href="#-use-it-from-javascript">JavaScript SDK</a>
 </p>
 
+## Experimental native desktop
+
+The `feat/native-desktop` branch includes a separate native kernel backend,
+8 GiB memory validation, Debian/systemd, local networking, persistent disk files
+and an Electron terminal/XFCE window. See [native build instructions and current
+limitations](native/README.md). Native JIT, SMP and Android are still pending;
+the Windows runtime has been tested through Wine, not on a physical Windows PC.
+
 ## What this fork adds
 
 - **Android alongside Debian.** Builds with Android assets offer Android at startup, using the Wasmdroid runtime and LineageOS. Android has separate portable folder storage, disk growth and automatic compaction, APK installation, host folder sharing, and Wisp networking. It cold-boots against the current browser’s WebGL2 capabilities instead of requiring compatibility with someone else’s GPU snapshot. See [Android builds and deployment](android/README.md).

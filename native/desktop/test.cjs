@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 cnmoro
+const {_electron: electron} = require('playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+(async () => {
+    if (!process.env.KW_NATIVE_RESOURCES) throw new Error('Set KW_NATIVE_RESOURCES to the runtime assets directory');
+    const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'unkernel-desktop-'));
+    const screenshots = process.env.NATIVE_SCREENSHOTS ?? folder;
+    await fs.mkdir(screenshots, {recursive: true});
+    let app;
+    try {
+        for (const reboot of [false, true]) {
+            app = await electron.launch({args: [__dirname], env: process.env});
+            await app.evaluate(({dialog}, folder) => { dialog.showOpenDialog = async () => ({canceled: false, filePaths: [folder]}); }, folder);
+            const page = await app.firstWindow(); page.setDefaultTimeout(30000);
+            const errors = []; page.on('pageerror', error => errors.push(error.message));
+            await page.waitForFunction(() => !document.querySelector('#boot').disabled);
+            await page.locator('#storage').click();
+            await page.waitForFunction(() => document.querySelector('#storage-name').textContent !== 'Temporary session');
+            await page.locator('#memory').fill('8192');
+            await page.locator('#disk').fill(reboot ? '12' : '8');
+            await page.locator('#auto-desktop').check();
+            await page.locator('#boot').click();
+            await page.waitForFunction(() => document.querySelector('#status').textContent === 'Running', {}, {timeout: 180000});
+            // An RFB handshake alone can show an empty X root. Require the
+            // desktop to actually draw several colors before taking a capture.
+            await page.waitForFunction(() => {
+                const c = document.querySelector('#desktop canvas'); if (!c) return false;
+                const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+                const colors = new Set();
+                for (let i = 0; i < data.length; i += 64) colors.add((data[i] << 16) | (data[i + 1] << 8) | data[i + 2]);
+                return colors.size > 100;
+            }, {}, {timeout: 240000});
+            await page.screenshot({path: path.join(screenshots, `xfce-${reboot ? 'reboot' : 'first'}.png`)});
+            const oldWidth = await page.locator('#desktop canvas').evaluate(c => c.width);
+            await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
+            await page.waitForFunction(old => document.querySelector('#desktop canvas').width > old, oldWidth);
+            await page.locator('#terminal-tab').click();
+            // Write through the guest, observe it through the shared folder.
+            await page.locator('#readonly').uncheck(); await page.locator('#mount').click();
+            await page.waitForFunction(() => document.querySelector('#status').textContent.includes('/mnt/folder1'));
+            await page.evaluate(reboot => window.nativeLinux.write((reboot
+                ? 'cat ~/desktop-persistence-check > /mnt/folder1/observed.txt; df -B1 / > /mnt/folder1/df.txt'
+                : 'echo desktop-persistence-ok > ~/desktop-persistence-check; cat ~/desktop-persistence-check > /mnt/folder1/observed.txt') + '\r'), reboot);
+            const end = Date.now() + 15000;
+            for (;;) {
+                try {assert.match(await fs.readFile(path.join(folder, 'observed.txt'), 'utf8'), /desktop-persistence-ok/); break;}
+                catch (error) {if (Date.now() > end) throw error; await new Promise(r => setTimeout(r, 200));}
+            }
+            await page.screenshot({path: path.join(screenshots, `terminal-${reboot ? 'reboot' : 'first'}.png`)});
+            await page.locator('#shutdown').click();
+            await page.waitForFunction(() => document.querySelector('#status').textContent === 'Shut down · disk flushed', {}, {timeout: 120000});
+            assert.deepEqual(errors, []);
+            await app.close(); app = undefined;
+            await fs.unlink(path.join(folder, 'observed.txt'));
+            if (reboot) {
+                assert.equal((await fs.stat(path.join(folder, 'unkernel-native-data.img'))).size, 12 * 1024 ** 3);
+                const df = await fs.readFile(path.join(folder, 'df.txt'), 'utf8');
+                assert.ok(Number(df.trim().split('\n').at(-1).trim().split(/\s+/)[1]) > 10 * 1024 ** 3, df);
+            }
+            console.log(reboot ? 'DESKTOP_REBOOT_GROW_PASS' : 'DESKTOP_XFCE_RESIZE_FOLDER_PASS');
+        }
+    } finally { if (app) await app.close(); await fs.rm(folder, {recursive: true, force: true}); }
+})().catch(error => {console.error(error); process.exitCode = 1;});
