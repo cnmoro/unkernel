@@ -160,3 +160,27 @@ The two-boot desktop test verified that XFCE's launcher process runs in
 `/home/user`, that storage is restored without reopening the folder picker,
 and that fullscreen, resize, sharing, persistence and disk growth still work.
 The packaged application's storage-preference test passed as well.
+
+## Native desktop sound
+
+On the physical Apple M4, the audio migration upgraded a copy of the older
+template, detected the HDA output device in Debian, and started PulseAudio.
+Playback through PulseAudio/HDA reached QEMU's WAV backend as non-silent PCM.
+The refreshed packaged template reproduced a 440 Hz test tone at approximately
+439.53 Hz in the captured host output. A second boot using CoreAudio completed
+playback and shutdown without audio initialization errors. Physical speaker
+output was not independently recorded, and this was not a YouTube browser test.
+
+The audio-enabled package also passed two-boot guest and desktop integration,
+terminal shutdown, disk growth, zram, folders, home-directory inheritance,
+remembered storage, native fullscreen, bidirectional clipboard, dead-tilde input,
+and real XFCE window dragging. Nine configuration/network unit tests and the
+desktop TypeScript/build checks passed. Windows DirectSound selection is covered
+by configuration tests; physical Windows audio was not validated in this update.
+
+Audio-enabled Mac DMG SHA-256:
+`b2b83cf07439bc1eb7d00d5e828051e4ec38d47b520c2f27710afcd0c57943de`.
+
+The user's stopped persistent installation was also upgraded using its existing
+disk and identity. PulseAudio reported the hardware `alsa_output` stereo sink,
+and the guest completed a clean shutdown after the upgrade.

@@ -22,6 +22,8 @@ It keeps XFCE, terminal switching, folder sharing, text clipboard, selectable RA
 and zram, growing persistent QCOW2 disks, and native full screen (including a
 macOS Space). QEMU and the prepared Debian image are bundled; Windows needs
 Windows Hypervisor Platform enabled. There is no automatic emulation fallback.
+The app remembers the last storage folder. Desktop sound uses a virtual HDA
+card with PulseAudio in Debian and CoreAudio/DirectSound on the host.
 Own LAN IP uses a TAP Ethernet bridge on Windows and a bundled, administrator-enabled
 Mac bridge service on macOS, with physical Wi-Fi/Ethernet interface selection.
 
