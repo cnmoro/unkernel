@@ -84,6 +84,30 @@ home directory. Existing disks receive this service setting on desktop startup.
 On macOS with US International input, `Shift+Backquote` is a dead tilde: follow
 it with Space for `~`, or a letter such as `a` for `ã`.
 
+### Sound
+
+The desktop VM includes an output-only HDA sound card. Debian applications use
+PulseAudio, and QEMU plays the sound directly through CoreAudio on macOS or
+DirectSound on Windows. Audio does not travel through VNC or Wisp. Adjust Linux
+application/output volume in **PulseAudio Volume Control**, and host volume in
+the host operating system. Microphone input is not exposed.
+
+New templates include the sound packages. When opening the desktop on an older
+saved installation, the app installs the missing packages once; that upgrade
+requires working internet access. Shut down and restart the VM after updating
+the app so QEMU can attach the sound card.
+
+To refresh a bundled template locally without modifying a user's saved disk:
+
+```sh
+KW_QEMU_RESOURCES='/Applications/Unkernel Desktop.app/Contents/Resources/qemu' \
+  node native/qemu/refresh-image.ts /absolute/path/to/new-image
+```
+
+The tool boots a fresh copy of the bundled template, applies desktop migrations,
+removes build credentials and cloud-init identity, and creates a compact QCOW2
+with matching `image.json`. It refuses to replace an existing output image.
+
 Earlier Unkernel/browser disks have a different kernel, architecture or layout.
 This backend does not overwrite or boot them. It asks before creating a separate
 installation in a folder containing an earlier native disk. Files need migration;
@@ -152,6 +176,7 @@ node --test native/qemu/tests/macos-network.ts
 node --test test/9p.test.ts
 node node_modules/typescript/bin/tsc -p native/desktop/tsconfig.json --noEmit
 KW_QEMU_RESOURCES=/absolute/path/to/resources node native/qemu/tests/integration.ts
+KW_QEMU_RESOURCES=/absolute/path/to/resources node native/qemu/tests/audio.ts
 ```
 
 `KW_QEMU_TEST_TCG=1` is an explicit development-test override for hosts without a

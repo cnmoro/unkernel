@@ -11,7 +11,7 @@ import path from 'node:path';
 import os from 'node:os';
 import ssh2, {type Client as SshClient, type ClientChannel} from 'ssh2';
 import {Qmp} from './qmp.ts';
-import {accelerator, argumentsFor, resourcePath, shellQuote, sshForwardPort, lanMac, type QemuResources} from './config.ts';
+import {accelerator, argumentsFor, resourcePath, shellQuote, sshForwardPort, lanMac, hostAudio, type AudioOutput, type QemuResources} from './config.ts';
 import {serve9pConnections, type P9Server} from '../../../js/core/9p.ts';
 import {nodeFs} from '../../../js/node/nodefs.ts';
 import {FsError, type Fs} from '../../../js/core/fs.ts';
@@ -20,7 +20,7 @@ import type {VsockConnection} from '../../../js/core/vsock.ts';
 const run = promisify(execFile);
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 interface Identity {schema: 1; arch: string; id: string; mac: string; privateKey: string; publicKey: string; hostPrivate: string; hostPublic: string;}
-export interface QemuOptions {resources: string; storage?: string; memoryMiB: number; cpus: number; diskGiB: number; zramMiB: number; tap?: string; macBridgeSocket?: string; onLog?: (text: string) => void; testTcg?: boolean;}
+export interface QemuOptions {resources: string; storage?: string; memoryMiB: number; cpus: number; diskGiB: number; zramMiB: number; tap?: string; macBridgeSocket?: string; onLog?: (text: string) => void; testTcg?: boolean; audio?: AudioOutput;}
 export class QemuMachine {
     child!: ChildProcessWithoutNullStreams;
     exited!: Promise<number>;
@@ -93,7 +93,9 @@ export class QemuMachine {
         });
         this.seed.listen(0, '127.0.0.1'); await once(this.seed, 'listening');
         const address = this.seed.address(); if (!address || typeof address === 'string') throw new Error('Cannot create guest configuration endpoint');
-        const args = argumentsFor(this.config, opts.resources, disk, accel, opts.memoryMiB, opts.cpus, `http://10.0.2.2:${address.port}/${token}/`, this.identity.mac, path.join(this.root, 'boot.log'), opts.tap, !!opts.macBridgeSocket);
+        const audio = opts.audio ?? hostAudio(process.platform);
+        const args = argumentsFor(this.config, opts.resources, disk, accel, opts.memoryMiB, opts.cpus, `http://10.0.2.2:${address.port}/${token}/`, this.identity.mac, path.join(this.root, 'boot.log'), opts.tap, !!opts.macBridgeSocket, audio);
+        this.log(`Audio output: ${audio.driver}\n`);
         this.log(`Disk: ${disk}\n`);
         if (opts.tap) this.log(`Ethernet guest MAC ${lanMac(this.identity.mac)}; adapter ${opts.tap}\n`);
         this.log(`QEMU Debian ${this.config.arch}; accelerator=${accel}; ${opts.cpus} CPUs; ${opts.memoryMiB} MiB\n`);
@@ -194,10 +196,17 @@ export class QemuMachine {
         return {port, closed: new Promise(resolve => stream.once('close', () => resolve('closed'))), [Symbol.asyncDispose]: async () => {stream.close();}, readable: Readable.toWeb(stream) as ReadableStream<Uint8Array>, writable: Writable.toWeb(stream) as WritableStream<Uint8Array>, close: async () => {stream.close();}};
     }
     async desktop(_simpleBackground = false) {
+        const audioPackages = await this.exec('/bin/sh', ['-c', 'command -v pulseaudio >/dev/null && command -v pactl >/dev/null && command -v pavucontrol >/dev/null && command -v aplay >/dev/null']);
+        if (audioPackages.exitCode !== 0) {
+            this.log('Installing Debian sound support for this saved installation (internet required)…\n');
+            const install = await this.exec('/bin/sh', ['-ec', 'export DEBIAN_FRONTEND=noninteractive; apt-get -o DPkg::Lock::Timeout=60 -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update; apt-get -o DPkg::Lock::Timeout=60 -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends pulseaudio pulseaudio-utils alsa-utils pavucontrol xfce4-pulseaudio-plugin'], {user: 'root', timeout: 600000});
+            if (install.exitCode !== 0) throw new Error('Cannot install Debian sound support. Check internet connectivity and retry: ' + install.stderr);
+        }
         // Upgrade existing disks too: system services otherwise start in /
         // and XFCE launchers pass that directory on to new terminals.
-        const home = await this.exec('/bin/sh', ['-ec', 'mkdir -p /etc/systemd/system/unkernel-desktop.service.d; printf "[Service]\\nWorkingDirectory=/home/user\\n" > /etc/systemd/system/unkernel-desktop.service.d/working-directory.conf; systemctl daemon-reload'], {user: 'root'});
-        if (home.exitCode !== 0) throw new Error('Cannot configure desktop home directory: ' + home.stderr);
+        const home = await this.exec('/bin/sh', ['-ec', 'usermod -aG audio user; uid=$(id -u user); mkdir -p /etc/systemd/system/unkernel-desktop.service.d; printf "[Service]\\nWorkingDirectory=/home/user\\nSupplementaryGroups=audio\\nEnvironment=XDG_RUNTIME_DIR=/run/user/%s\\n" "$uid" > /etc/systemd/system/unkernel-desktop.service.d/working-directory.conf; systemctl daemon-reload; runuser -u user -- env XDG_RUNTIME_DIR=/run/user/$uid pulseaudio --start --exit-idle-time=-1'], {user: 'root'});
+        if (home.exitCode !== 0) throw new Error('Cannot configure the Debian desktop session and audio: ' + home.stderr);
+        this.log('Debian audio server started.\n');
         const result = await this.exec('/bin/systemctl', ['start', 'unkernel-desktop.service'], {user: 'root'});
         if (result.exitCode !== 0) throw new Error(result.stderr || 'Could not start the desktop');
         for (let attempt = 0; attempt < 120; attempt++) {

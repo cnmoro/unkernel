@@ -3,6 +3,10 @@
 import path from 'node:path';
 export type Architecture = 'amd64' | 'arm64';
 export type Accelerator = 'whpx' | 'hvf' | 'kvm' | 'tcg';
+export type AudioOutput = {driver: 'coreaudio' | 'dsound' | 'none'} | {driver: 'wav'; path: string};
+export function hostAudio(platform: string): AudioOutput {
+    return {driver: platform === 'darwin' ? 'coreaudio' : platform === 'win32' ? 'dsound' : 'none'};
+}
 export function accelerator(platform: string, hostArch: string, guestArch: Architecture, testTcg = false): Accelerator {
     if (testTcg) return 'tcg';
     if ((guestArch === 'amd64' ? 'x64' : 'arm64') !== hostArch) throw new Error('The Debian image does not match this computer’s processor architecture');
@@ -16,7 +20,7 @@ export function resourcePath(root: string, file: string): string {
     if (!file || path.isAbsolute(file) || file.split(/[\\/]/).includes('..')) throw new Error('Invalid QEMU resource path');
     return path.join(root, file);
 }
-export function argumentsFor(config: QemuResources, root: string, disk: string, acceleration: Accelerator, memory: number, cpus: number, seed: string, mac: string, serial: string, tap?: string, macBridge = false): string[] {
+export function argumentsFor(config: QemuResources, root: string, disk: string, acceleration: Accelerator, memory: number, cpus: number, seed: string, mac: string, serial: string, tap?: string, macBridge = false, audio?: AudioOutput): string[] {
     if (!Number.isInteger(memory) || memory < 512 || memory > 262144 || !Number.isInteger(cpus) || cpus < 1 || cpus > 64) throw new Error('Invalid virtual machine resources');
     if (tap && (tap.includes('\0') || Buffer.byteLength(tap) > 255 || !['whpx', 'tcg'].includes(acceleration))) throw new Error('Ethernet bridging requires a Windows TAP adapter');
     if (macBridge && (tap || !['hvf', 'tcg'].includes(acceleration))) throw new Error('Mac bridge requires HVF and cannot be combined with TAP');
@@ -33,6 +37,11 @@ export function argumentsFor(config: QemuResources, root: string, disk: string, 
     if (config.firmware) args.push('-bios', resourcePath(root, config.firmware));
     if (tap) args.push('-netdev', JSON.stringify({type: 'tap', id: 'lan', ifname: tap}), '-device', `virtio-net-pci,netdev=lan,mac=${lanMac(mac)}`);
     if (macBridge) args.push('-netdev', 'socket,id=lan,fd=3', '-device', `virtio-net-pci,netdev=lan,mac=${lanMac(mac)}`);
+    if (audio) {
+        if (!['coreaudio', 'dsound', 'none', 'wav'].includes(audio.driver)) throw new Error('Unsupported audio output');
+        if (audio.driver === 'wav' && (!path.isAbsolute(audio.path) || audio.path.includes('\0'))) throw new Error('Audio recording requires an absolute path');
+        args.push('-audiodev', JSON.stringify({...audio, id: 'sound', in: {voices: 0}}), '-device', 'intel-hda,id=sound-controller', '-device', 'hda-output,audiodev=sound');
+    }
     return args;
 }
 export function shellQuote(value: string): string {if (value.includes('\0')) throw new Error('NUL is not allowed in a command'); return "'" + value.replaceAll("'", "'\\''") + "'";}

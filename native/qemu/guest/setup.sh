@@ -5,6 +5,8 @@ set -eu
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends tigervnc-standalone-server tigervnc-common xinit xauth x11-xserver-utils xfonts-base fonts-dejavu-core xfce4-session xfwm4 xfdesktop4 xfce4-panel xfce4-settings thunar xfce4-terminal adwaita-icon-theme dbus-x11 polkitd pkexec openssh-server sudo curl ca-certificates git build-essential python3 python3-venv python3-pip nano less procps iproute2 iputils-ping cloud-guest-utils e2fsprogs
+apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils alsa-utils pavucontrol xfce4-pulseaudio-plugin
+usermod -aG audio user
 cat > /usr/local/bin/unkernel-desktop <<'SCRIPT'
 #!/bin/sh
 set -eu
@@ -22,17 +24,18 @@ xfconf-query -c xfwm4 -p /general/box_resize -n -t bool -s false
 exec startxfce4
 SCRIPT
 chmod 755 /usr/local/bin/unkernel-desktop /usr/local/bin/unkernel-xfce
-cat > /etc/systemd/system/unkernel-desktop.service <<'UNIT'
+cat > /etc/systemd/system/unkernel-desktop.service <<UNIT
 [Unit]
 Description=Unkernel Linux desktop
 After=network.target
 [Service]
 User=user
 WorkingDirectory=/home/user
+SupplementaryGroups=audio
 PAMName=login
 RuntimeDirectory=unkernel-desktop
 RuntimeDirectoryMode=0700
-Environment=XDG_RUNTIME_DIR=/run/unkernel-desktop
+Environment=XDG_RUNTIME_DIR=/run/user/$(id -u user)
 Environment=XAUTHORITY=/run/unkernel-desktop/Xauthority
 ExecStart=/usr/local/bin/unkernel-desktop
 KillMode=mixed

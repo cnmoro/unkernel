@@ -2,7 +2,15 @@
 // Copyright (C) 2026 cnmoro
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {accelerator, argumentsFor, resourcePath, shellQuote, sshForwardPort} from '../../desktop/qemu/config.ts';
+import {accelerator, argumentsFor, resourcePath, shellQuote, sshForwardPort, hostAudio} from '../../desktop/qemu/config.ts';
+test('native sound uses output-only HDA and the host platform backend', () => {
+    assert.equal(hostAudio('darwin').driver, 'coreaudio');
+    assert.equal(hostAudio('win32').driver, 'dsound');
+    const args = argumentsFor({schema: 1, arch: 'arm64', binary: 'qemu', imageTool: 'img', image: 'base'}, '/resources', '/disk', 'hvf', 4096, 2, 'http://10.0.2.2/seed/', '52:54:00:01:02:03', '/boot.log', undefined, false, {driver: 'wav', path: '/audio, test.wav'});
+    assert.deepEqual(JSON.parse(args[args.indexOf('-audiodev') + 1]!), {driver: 'wav', path: '/audio, test.wav', id: 'sound', in: {voices: 0}});
+    assert.ok(args.includes('hda-output,audiodev=sound'));
+    assert.ok(!args.some(arg => /hda-(duplex|micro)/.test(arg)));
+});
 test('native guest architecture is required and hardware does not fall back silently', () => {
     assert.equal(accelerator('win32','x64','amd64'),'whpx');
     assert.equal(accelerator('darwin','arm64','arm64'),'hvf');
