@@ -1,0 +1,4 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["../js/jspi.d.ts", "./machine.ts", "./tests/*.ts"]
+}

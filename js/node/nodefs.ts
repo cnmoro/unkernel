@@ -36,9 +36,14 @@ const utf8 = new TextDecoder("utf-8", { fatal: true });
 type BigStats = Awaited<ReturnType<typeof fsp.lstat>> & { ino: bigint; dev: bigint; mtimeNs: bigint; atimeNs: bigint; ctimeNs: bigint; size: bigint; nlink: bigint; mode: bigint };
 
 function attrOf(st: BigStats): FsAttr {
+	// Windows supplies DOS read/write bits, without POSIX directory search
+	// permission. A readable directory must also be traversable in the guest;
+	// the host ACL still authorizes each actual filesystem operation.
+	let mode = Number(st.mode) & 0o7777;
+	if (process.platform === "win32" && st.isDirectory()) mode |= (mode & 0o444) >> 2;
 	return {
 		type: st.isDirectory() ? "dir" : st.isSymbolicLink() ? "symlink" : "file",
-		mode: Number(st.mode) & 0o7777,
+		mode,
 		size: Number(st.size),
 		nlink: Number(st.nlink),
 		atimeMs: Number(st.atimeNs) / 1e6,

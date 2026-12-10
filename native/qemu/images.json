@@ -1,0 +1,10 @@
+{
+  "amd64": {
+    "url": "https://cloud.debian.org/images/cloud/trixie/20261208-2686/debian-13-generic-amd64-20261208-2686.qcow2",
+    "sha512": "2f6149e776a8d64b7d3d4625786ac51e0ce39804d1f8bfe4b6a38ad08b67d670d5812a2b1707294878312afad6dcce587b47d40b90954a467ad919204e9b2d78"
+  },
+  "arm64": {
+    "url": "https://cloud.debian.org/images/cloud/trixie/20261208-2686/debian-13-generic-arm64-20261208-2686.qcow2",
+    "sha512": "4dae67fa91a9e0e01d1cb541e44a69fd0c85cf7f5fcab16d009193c296c1e6b96263a282063069a7dc1c72404ca54cd3f17698c666eee01f55d76d5a28f2a816"
+  }
+}

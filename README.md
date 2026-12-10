@@ -14,6 +14,37 @@
   <a href="#-use-it-from-javascript">JavaScript SDK</a>
 </p>
 
+## Hardware-accelerated Linux desktop (Windows and Apple Silicon)
+
+The `feat/native-desktop` branch also provides a **Linux-only QEMU desktop**:
+Debian 13 x86-64 with WHPX on Windows, and Debian ARM64 with HVF on Apple Silicon.
+It keeps XFCE, terminal switching, folder sharing, text clipboard, selectable RAM
+and zram, growing persistent QCOW2 disks, and native full screen (including a
+macOS Space). QEMU and the prepared Debian image are bundled; Windows needs
+Windows Hypervisor Platform enabled. There is no automatic emulation fallback.
+Own LAN IP uses a TAP Ethernet bridge on Windows and a bundled, administrator-enabled
+Mac bridge service on macOS, with physical Wi-Fi/Ethernet interface selection.
+
+See **[the QEMU build, packaging and setup guide](native/qemu/README.md)** and the
+`QEMU desktop` workflow for this edition. It uses separate disks from the older
+backend below; existing installations are not overwritten. Hardware CPU
+acceleration does not provide Linux GPU passthrough. Platform validation results
+are recorded separately from explicit TCG functional tests.
+
+## Experimental native desktop
+
+The `feat/native-desktop` branch includes a separate native kernel backend,
+32 GiB memory validation, Debian/systemd, local networking, persistent disk files
+and an Electron terminal/XFCE window. See [native build instructions and current
+limitations](native/README.md). It includes an optional CPU JIT, an experimental
+multicore backend, configurable zram, disk import/growth, automatic disk-space
+reclamation, crash-recovery tests and a Windows installer. The packaged application
+passes Linux, Windows x64 and macOS ARM64 CI tests, including its two-boot XFCE
+lifecycle, mapped folders and disk growth. Native Android has
+a software display, audio transport and separate persistent disk. Its Linux tests
+cover launcher/Settings, shared folders, reboot and the packaged window; native
+Android on real Windows/macOS is not yet validated.
+
 ## What this fork adds
 
 - **Android alongside Debian.** Builds with Android assets offer Android at startup, using the Wasmdroid runtime and LineageOS. Android has separate portable folder storage, disk growth and automatic compaction, APK installation, host folder sharing, and Wisp networking. It cold-boots against the current browser’s WebGL2 capabilities instead of requiring compatibility with someone else’s GPU snapshot. See [Android builds and deployment](android/README.md).

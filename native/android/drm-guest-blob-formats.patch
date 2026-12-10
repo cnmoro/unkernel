@@ -1,0 +1,22 @@
+--- a/drivers/gpu/drm/virtio/virtgpu_plane.c
++++ b/drivers/gpu/drm/virtio/virtgpu_plane.c
+@@ -54,6 +54,9 @@
+ bool virtio_gpu_rgba_fb(struct virtio_gpu_device *vgdev,
+ 			struct drm_gem_object *obj)
+ {
+-	return vgdev->has_virgl_3d && !gem_to_virtio_gpu_obj(obj)->dumb;
++	/* Guest blobs carry the framebuffer format in SET_SCANOUT_BLOB too. */
++	struct virtio_gpu_object *bo = gem_to_virtio_gpu_obj(obj);
++	return (vgdev->has_virgl_3d && !bo->dumb) ||
++	       (vgdev->has_resource_blob && bo->guest_blob);
+ }
+ #endif
+@@ -629,7 +632,7 @@
+ 		formats = virtio_gpu_formats;
+ 		nformats = ARRAY_SIZE(virtio_gpu_formats);
+ #ifdef CONFIG_KW_ANDROID_VIRTGPU_ABGR
+-		if (vgdev->has_virgl_3d) {
++		if (vgdev->has_virgl_3d || vgdev->has_resource_blob) {
+ 			formats = virtio_gpu_formats_3d;
+ 			nformats = ARRAY_SIZE(virtio_gpu_formats_3d);
+ 		}

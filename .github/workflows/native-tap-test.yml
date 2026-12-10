@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 cnmoro
+name: Native Windows TAP and DHCP
+on:
+  push:
+    branches: [feat/native-desktop]
+    paths: ['.github/workflows/native-tap-test.yml']
+  workflow_dispatch:
+    inputs:
+      application_run:
+        description: 'Native desktop run containing the Windows application'
+        type: string
+        required: true
+      artifact:
+        description: 'Tested package or explicitly unverified debugging package'
+        type: choice
+        options: [application, application-unverified]
+        default: application
+permissions:
+  contents: read
+  actions: read
+jobs:
+  tap:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: native-win32-x64-${{ inputs.artifact }}
+          run-id: ${{ inputs.application_run }}
+          github-token: ${{ github.token }}
+      - name: Exercise real TAP DHCP, renewal and bidirectional TCP
+        run: |
+          tar -xzf native-win32-x64.tar.gz
+          resources="$PWD/Unkernel Desktop-win32-x64/resources/native"
+          cat "$resources/build.json"
+          export NATIVE_EXE="$(cygpath -m "$resources/unkernel-native.exe")"
+          export NATIVE_INITRD="$(cygpath -m "$resources/base.cpio")"
+          export NATIVE_DISTRO="$(cygpath -m "$resources/debian.erofs")"
+          export NATIVE_TAP_DHCP=1
+          pwsh -NoProfile -File native/tests/tap-windows.ps1 > tap-dhcp.log 2>&1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: native-tap-dhcp-logs
+          path: tap-dhcp.log
+          retention-days: 14

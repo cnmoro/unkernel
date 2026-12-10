@@ -1,0 +1,79 @@
+diff --git a/src/c-writer.cc b/src/c-writer.cc
+index da58d1c..7879620 100644
+--- a/src/c-writer.cc
++++ b/src/c-writer.cc
+@@ -3802,7 +3802,7 @@ void CWriter::Write(const ExprList& exprs) {
+         const auto inst = cast<MemoryFillExpr>(&expr);
+         Memory* memory =
+             module_->memories[module_->GetMemoryIndex(inst->memidx)];
+-        Write("memory_fill(",
++        Write(memory->page_limits.is_shared ? "kw_native_memory_fill(" : "memory_fill(",
+               ExternalInstancePtr(ModuleFieldType::Memory, memory->name), ", ",
+               StackVar(2), ", ", StackVar(1), ", ", StackVar(0), ");",
+               Newline());
+@@ -3814,7 +3814,7 @@ void CWriter::Write(const ExprList& exprs) {
+         Memory* dest_memory =
+             module_->memories[module_->GetMemoryIndex(inst->destmemidx)];
+         const Memory* src_memory = module_->GetMemory(inst->srcmemidx);
+-        Write("memory_copy(",
++        Write(dest_memory->page_limits.is_shared ? "kw_native_memory_copy(" : "memory_copy(",
+               ExternalInstancePtr(ModuleFieldType::Memory, dest_memory->name),
+               ", ",
+               ExternalInstancePtr(ModuleFieldType::Memory, src_memory->name),
+@@ -3828,7 +3828,7 @@ void CWriter::Write(const ExprList& exprs) {
+         Memory* dest_memory =
+             module_->memories[module_->GetMemoryIndex(inst->memidx)];
+         const DataSegment* src_data = module_->GetDataSegment(inst->var);
+-        Write("memory_init(",
++        Write(dest_memory->page_limits.is_shared ? "kw_native_memory_init(" : "memory_init(",
+               ExternalInstancePtr(ModuleFieldType::Memory, dest_memory->name),
+               ", ");
+         if (src_data->data.empty()) {
+@@ -4279,8 +4279,27 @@ void CWriter::Write(const ExprList& exprs) {
+         return;
+       }
+ 
+-      case ExprType::AtomicWait:
+-      case ExprType::AtomicNotify:
++      case ExprType::AtomicWait: {
++        const auto* wait = cast<AtomicWaitExpr>(&expr);
++        Memory* memory = module_->memories[module_->GetMemoryIndex(wait->memidx)];
++        Write(StackVar(2, Type::I32), " = kw_native_atomic_wait(",
++              ExternalInstancePtr(ModuleFieldType::Memory, memory->name),
++              ", (u64)(", StackVar(2), ") + ", wait->offset, ", ",
++              StackVar(1), ", ", StackVar(0), ", ",
++              wait->opcode == Opcode::MemoryAtomicWait64 ? "8" : "4", ");", Newline());
++        DropTypes(3); PushType(Type::I32);
++        break;
++      }
++      case ExprType::AtomicNotify: {
++        const auto* notify = cast<AtomicNotifyExpr>(&expr);
++        Memory* memory = module_->memories[module_->GetMemoryIndex(notify->memidx)];
++        Write(StackVar(1, Type::I32), " = kw_native_atomic_notify(",
++              ExternalInstancePtr(ModuleFieldType::Memory, memory->name),
++              ", (u64)(", StackVar(1), ") + ", notify->offset, ", ",
++              StackVar(0), ");", Newline());
++        DropTypes(2); PushType(Type::I32);
++        break;
++      }
+       case ExprType::CallRef:
+         UNIMPLEMENTED("...");
+         break;
+diff --git a/wasm2c/wasm-rt.h b/wasm2c/wasm-rt.h
+index bce33ce..3c32024 100644
+--- a/wasm2c/wasm-rt.h
++++ b/wasm2c/wasm-rt.h
+@@ -513,6 +513,13 @@ typedef struct {
+   /** Lock used to ensure operations such as memory grow are threadsafe */
+   WASM_RT_MUTEX mem_lock;
+ } wasm_rt_shared_memory_t;
++
++/* Native host wait queues for wasm2c shared-memory kernels. */
++uint32_t kw_native_atomic_wait(wasm_rt_shared_memory_t *, uint64_t, uint64_t, uint64_t, uint32_t);
++uint32_t kw_native_atomic_notify(wasm_rt_shared_memory_t *, uint64_t, uint32_t);
++void kw_native_memory_fill(wasm_rt_shared_memory_t *, uint64_t, uint32_t, uint64_t);
++void kw_native_memory_copy(wasm_rt_shared_memory_t *, const wasm_rt_shared_memory_t *, uint64_t, uint64_t, uint64_t);
++void kw_native_memory_init(wasm_rt_shared_memory_t *, const uint8_t *, uint32_t, uint64_t, uint32_t, uint32_t);
+ #endif
+ 
+ /** A Table of type funcref. */

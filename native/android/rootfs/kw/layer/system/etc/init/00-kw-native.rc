@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 cnmoro
+# First-boot bulk dex verification takes many minutes under CPU emulation.
+# ART verifies code when it is loaded and keeps its normal background compiler.
+# This skips only the up-front batch, not runtime bytecode verification.
+on early-init && property:ro.boot.kw_native=1
+    setprop pm.dexopt.first-boot skip

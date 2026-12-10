@@ -1,0 +1,17 @@
+{
+  "version": "48.0.11",
+  "targets": {
+    "aarch64-macos": {
+      "name": "wasmtime-v48.0.11-aarch64-macos-c-api.tar.xz",
+      "sha256": "b9136e7a23ba1755546630808ebee3a23492f27acfdf9eb0630a582738bcede4"
+    },
+    "x86_64-linux": {
+      "name": "wasmtime-v48.0.11-x86_64-linux-c-api.tar.xz",
+      "sha256": "e19c436df3926a5e7010fd2540e21e6d6d6e4542278bb4e8a332c8020844b8b6"
+    },
+    "x86_64-windows": {
+      "name": "wasmtime-v48.0.11-x86_64-windows-c-api.zip",
+      "sha256": "ac85fed2dc7cfed8daab447afc436968e1ac18028a03ae39fd4d33ebd4c4c06d"
+    }
+  }
+}

@@ -1,0 +1,179 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+name: QEMU desktop
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Desktop target to package and validate'
+        type: choice
+        options: [both, windows, macos]
+        default: both
+  push:
+    branches: [feat/native-desktop]
+    paths: ['native/qemu/**', 'native/desktop/qemu/**', '.github/workflows/qemu-desktop.yml']
+permissions:
+  contents: read
+jobs:
+  images:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: image
+        with:
+          path: qemu-image
+          key: qemu-debian-${{ matrix.arch }}-${{ hashFiles('native/qemu/images.json', 'native/qemu/guest/**', 'native/qemu/build-image.py', 'native/qemu/Dockerfile') }}
+      - name: Provision conventional Debian
+        if: steps.image.outputs.cache-hit != 'true'
+        run: |
+          docker build -t unkernel-qemu-builder -f native/qemu/Dockerfile native/qemu
+          mkdir -p qemu-image
+          docker run --rm -v "$PWD:/work" -w /work unkernel-qemu-builder python3 native/qemu/build-image.py '${{ matrix.arch }}' --output /work/qemu-build > image.log 2>&1
+          sudo cp qemu-build/debian.qcow2 qemu-build/image.json qemu-image/
+          sudo chown -R "$(id -u):$(id -g)" qemu-image
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: qemu-image-${{ matrix.arch }}
+          path: qemu-image
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: qemu-image-${{ matrix.arch }}-logs
+          path: |
+            image.log
+            qemu-build/serial.log
+            qemu-build/qemu.log
+          if-no-files-found: ignore
+  desktop:
+    needs: images
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.target == 'windows' && '[{"os":"windows-2025","platform":"win32","arch":"x64","guest":"amd64"}]' || inputs.target == 'macos' && '[{"os":"macos-26","platform":"darwin","arch":"arm64","guest":"arm64"}]' || '[{"os":"windows-2025","platform":"win32","arch":"x64","guest":"amd64"},{"os":"macos-26","platform":"darwin","arch":"arm64","guest":"arm64"}]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: qemu-image-${{ matrix.guest }}
+          path: qemu-image
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: matrix.platform == 'win32'
+        with:
+          path: qemu-runtime/qemu-installer.exe
+          key: qemu-windows-${{ hashFiles('native/qemu/windows-runtime.py') }}
+      - name: Build UI and fetch QEMU
+        run: |
+          npm ci --prefix native/desktop
+          npm run setup --prefix native/desktop
+          npm run build --prefix native/desktop
+          node --test native/qemu/tests/config.ts native/qemu/tests/macos-network.ts
+          if [ '${{ matrix.platform }}' = win32 ]; then
+            choco install nsis -y --no-progress
+            python native/qemu/windows-runtime.py qemu-runtime > runtime.log
+            echo "KW_QEMU_RUNTIME=$(cygpath -m "$PWD/qemu-runtime/runtime")" >> "$GITHUB_ENV"
+          else
+            brew install qemu
+            echo "KW_QEMU_RUNTIME=$(brew --prefix qemu)" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: matrix.platform == 'win32'
+        with:
+          path: qemu-runtime/qemu-installer.exe
+          key: qemu-windows-${{ hashFiles('native/qemu/windows-runtime.py') }}
+      - name: Package complete application
+        run: |
+          export KW_QEMU_IMAGE="$PWD/qemu-image/debian.qcow2" KW_NATIVE_PACKAGES="$PWD/qemu-packages"
+          if [ '${{ matrix.platform }}' = win32 ]; then
+            KW_QEMU_IMAGE=$(cygpath -m "$KW_QEMU_IMAGE"); KW_NATIVE_PACKAGES=$(cygpath -m "$KW_NATIVE_PACKAGES")
+          fi
+          node native/qemu/package.mjs '${{ matrix.platform }}' '${{ matrix.arch }}' > package.log 2>&1
+          app="$PWD/qemu-packages/Unkernel Desktop-${{ matrix.platform }}-${{ matrix.arch }}"
+          if [ '${{ matrix.platform }}' = win32 ]; then
+            echo "NATIVE_DESKTOP_EXE=$(cygpath -m "$app/unkernel-desktop.exe")" >> "$GITHUB_ENV"
+            echo "KW_QEMU_RESOURCES=$(cygpath -m "$app/resources/qemu")" >> "$GITHUB_ENV"
+          else
+            codesign --verify --deep --strict "$app/Unkernel Desktop.app"
+            echo "NATIVE_DESKTOP_EXE=$app/Unkernel Desktop.app/Contents/MacOS/unkernel-desktop" >> "$GITHUB_ENV"
+            echo "KW_QEMU_RESOURCES=$app/Unkernel Desktop.app/Contents/Resources/qemu" >> "$GITHUB_ENV"
+          fi
+      - name: macOS disk image
+        if: matrix.platform == 'darwin'
+        run: |
+          mkdir dmg
+          cp -R 'qemu-packages/Unkernel Desktop-darwin-arm64/Unkernel Desktop.app' dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname 'Unkernel Debian' -srcfolder dmg -ov -format UDZO Unkernel-Debian-QEMU-macOS-arm64.dmg
+      - name: Install DMG and launch normally without debugger
+        if: matrix.platform == 'darwin'
+        run: python3 native/qemu/tests/macos-launch.py Unkernel-Debian-QEMU-macOS-arm64.dmg > macos-launch.log 2>&1
+      - name: Probe hardware acceleration without fallback
+        run: node native/qemu/tests/accelerator.ts > accelerator.log 2>&1
+      - name: Guest integration and desktop
+        run: |
+          # Hosted runners may not expose nested virtualization. The probe records
+          # this explicitly; TCG here validates functionality, never performance.
+          if [ -f qemu-no-hypervisor ]; then export KW_QEMU_TEST_TCG=1; fi
+          if [ '${{ matrix.platform }}' = darwin ]; then
+            test "$GITHUB_ACTIONS" = true
+            test "$(brew --prefix)" = /opt/homebrew
+            sudo mv /opt/homebrew /opt/unkernel-ci-homebrew
+            trap 'sudo mv /opt/unkernel-ci-homebrew /opt/homebrew' EXIT
+          fi
+          node native/qemu/tests/integration.ts > integration.log 2>&1
+          QEMU_DESKTOP_TEST=1 NATIVE_CPUS=2 NATIVE_SCREENSHOTS="$PWD/screenshots" node native/desktop/test.cjs > desktop.log 2>&1
+          QEMU_DESKTOP_TEST=1 NATIVE_CPUS=4 NATIVE_MEMORY_MIB=4096 INTERACTION_SETTLE_MS=15000 INTERACTION_FULL_DESKTOP=1 NATIVE_SCREENSHOTS="$PWD/screenshots" node native/desktop/interaction.cjs > interaction.log 2>&1
+      - name: Windows isolated TAP DHCP and transfers
+        if: matrix.platform == 'win32'
+        run: |
+          if [ -f qemu-no-hypervisor ]; then export KW_QEMU_TEST_TCG=1; fi
+          pwsh -NoProfile -File native/tests/tap-windows.ps1 > tap.log 2>&1
+      - name: Windows installer
+        if: matrix.platform == 'win32'
+        run: |
+          python native/desktop/installer.py 'qemu-packages/Unkernel Desktop-win32-x64' Unkernel-Debian-QEMU-Windows-x64-Setup.exe --makensis 'C:/Program Files (x86)/NSIS/makensis.exe'
+          NATIVE_INSTALLER="$(cygpath -m "$PWD/Unkernel-Debian-QEMU-Windows-x64-Setup.exe")" python native/tests/installer.py > installer.log 2>&1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: qemu-${{ matrix.platform }}-${{ matrix.arch }}-installer
+          path: |
+            Unkernel-*.exe
+            Unkernel-*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: qemu-${{ matrix.platform }}-${{ matrix.arch }}-logs
+          path: |
+            runtime.log
+            package.log
+            accelerator.log
+            integration.log
+            desktop.log
+            interaction.log
+            tap.log
+            installer.log
+            macos-launch.log
+            screenshots
+          if-no-files-found: ignore
