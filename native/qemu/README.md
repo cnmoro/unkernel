@@ -94,7 +94,9 @@ the host operating system. Microphone input is not exposed.
 
 New templates include the sound packages. When opening the desktop on an older
 saved installation, the app installs the missing packages once; that upgrade
-requires working internet access. Shut down and restart the VM after updating
+requires working internet access. Audio setup runs in the background; a failure
+does not prevent XFCE from opening. The log reports the failure, and reopening
+the desktop retries sound setup. Shut down and restart the VM after updating
 the app so QEMU can attach the sound card.
 
 To refresh a bundled template locally without modifying a user's saved disk:

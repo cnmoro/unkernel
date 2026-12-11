@@ -24,7 +24,7 @@ let vm: QemuMachine | undefined;
 try {
     vm = await QemuMachine.start({resources, storage: temporary, memoryMiB: 4096, cpus: 2, diskGiB: 12, zramMiB: 0, audio: {driver: 'none'}, onLog: text => process.stderr.write(text)});
     await vm.ready(180000);
-    const desktop = await vm.desktop(); await desktop.close();
+    const desktop = await vm.desktop(false, {waitForAudio: true}); await desktop.close();
     const check = await vm.exec('/bin/sh', ['-ec', 'export XDG_RUNTIME_DIR=/run/user/$(id -u); command -v pulseaudio; command -v pactl; command -v pavucontrol; command -v aplay; pactl list short sinks']);
     if (check.exitCode !== 0 || !check.stdout.includes('alsa_output')) throw new Error('Template audio provisioning failed: ' + check.stderr + check.stdout);
     const clean = await vm.exec('/bin/sh', ['-ec', 'systemctl stop unkernel-desktop.service; pkill -u user -x pulseaudio || true; rm -rf /home/user/.config/pulse; rm -f /home/user/.ssh/authorized_keys /etc/ssh/ssh_host_*; cloud-init clean --logs --machine-id --seed; apt-get clean; fstrim /; sync'], {user: 'root'});

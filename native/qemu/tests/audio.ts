@@ -13,7 +13,7 @@ try {
         let log = '';
         vm = await QemuMachine.start({resources: process.env.KW_QEMU_RESOURCES!, storage: path.join(root, 'disk'), memoryMiB: 4096, cpus: 2, diskGiB: 12, zramMiB: 0, ...(record ? {audio: {driver: 'wav' as const, path: recording}} : {}), onLog: text => {log += text; process.stderr.write(text);}});
         await vm.ready(180000);
-        const socket = await vm.desktop(); await socket.close();
+        const socket = await vm.desktop(false, {waitForAudio: true}); await socket.close();
         const result = await vm.exec('/bin/sh', ['-ec', `
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 pactl info

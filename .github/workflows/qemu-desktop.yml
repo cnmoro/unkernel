@@ -86,7 +86,7 @@ jobs:
           npm ci --prefix native/desktop
           npm run setup --prefix native/desktop
           npm run build --prefix native/desktop
-          node --test native/qemu/tests/config.ts native/qemu/tests/macos-network.ts
+          node --test native/qemu/tests/config.ts native/qemu/tests/macos-network.ts native/qemu/tests/qmp.ts native/qemu/tests/control.ts native/qemu/tests/shutdown.ts native/qemu/tests/desktop-audio.ts
           if [ '${{ matrix.platform }}' = win32 ]; then
             choco install nsis -y --no-progress
             python native/qemu/windows-runtime.py qemu-runtime > runtime.log

@@ -15,6 +15,16 @@ try {
         await vm.ready(300000); console.log('QEMU_BOOT_READY_MS',Date.now()-start);
         const check=async (command:string) => {const r=await vm!.exec('/bin/sh',['-ec',command],{user:'root'});assert.equal(r.exitCode,0,r.stderr);return r.stdout;};
         assert.match(await check('ps -p 1 -o comm='),/systemd/);
+        // Exercise Debian shell semantics inside the VM, independent of host tools.
+        const value = "guest's value = one\ntwo";
+        const alias = '/tmp/unkernel-print=env';
+        await check(`ln -sf /usr/bin/printenv '${alias}'`);
+        for (const executable of ['/usr/bin/printenv', alias]) {
+            assert.deepEqual(await vm.exec(executable, ['--', 'with-dash', '--help'], {
+                env: {'with-dash': value, '--help': ''},
+            }), {stdout: value + '\n\n', stderr: '', exitCode: 0, signal: null});
+        }
+        await check(`rm '${alias}'`);
         await check('modprobe tun; ip tuntap add dev unkernel-test mode tun; ip link delete unkernel-test');
         assert.equal((await check('cat /sys/block/zram0/disksize')).trim(),String(512*1048576));
         if (reboot) assert.equal((await check('cat /home/user/persistence-test')).trim(),'persistent file');
